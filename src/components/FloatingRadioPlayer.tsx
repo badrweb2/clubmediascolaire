@@ -56,7 +56,7 @@ export function FloatingRadioPlayer({
 }: {
   variant?: 'floating' | 'pinned';
 }) {
-  const { settings, navigate } = useApp();
+  const { settings } = useApp();
   const {
     currentTrack,
     nextTrack,
@@ -387,15 +387,16 @@ export function FloatingRadioPlayer({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => navigate('/radio-bara3im-aljanoub')}
-                title="فتح صفحة الإذاعة المستقلة"
+              <a
+                href="/radio-bara3im-aljanoub"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="فتح صفحة الإذاعة المستقلة في صفحة جديدة"
                 aria-label="فتح صفحة إذاعة براعم الجنوب المستقلة"
-                className={`p-2 rounded-xl cursor-pointer ${theme.controlBtn}`}
+                className={`p-2 rounded-xl inline-flex items-center justify-center ${theme.controlBtn}`}
               >
                 <Maximize2 className="w-4 h-4" />
-              </button>
+              </a>
 
               {variant === 'floating' && (
                 <button

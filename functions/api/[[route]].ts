@@ -18,11 +18,11 @@ import {
   isSettingEnabled,
   mergePlatformSettings,
 } from '../../src/lib/settingsDefaults.ts';
-import { isValidMultiUrlInput } from '../../src/lib/gdriveFolder.ts';
+import { isValidMultiUrlInput, parseMultiUrlInput } from '../../src/lib/gdriveFolder.ts';
 import {
+  assemblePublicRadioTracks,
   buildRadioM3uPlaylist,
   extractRadioTracksFromWorks,
-  mergeRadioTracks,
   resolveRadioExternalTracks,
   resolveRadioJingles,
   selectRadioCategoryIds,
@@ -1662,35 +1662,43 @@ export async function onRequest(context: EventContext): Promise<Response> {
 
   // Public Radio Feed & M3U Playlist
   if (method === 'GET' && (path === '/api/public/radio' || path === '/api/public/radio.m3u')) {
-    const [settings, categories] = await Promise.all([
-      getSettingsD1(db),
-      getCategoriesD1(db, true),
-    ]);
-    const radioCatIds = selectRadioCategoryIds(categories, settings.radio_category_ids_json);
+    const settings = await getSettingsD1(db);
     const includeVideo = isSettingEnabled(settings.radio_include_video_as_audio);
-    let works: WorkItem[] = [];
-    if (radioCatIds.length > 0) {
-      const radioFilter = buildCategoryFilterSqlD1(radioCatIds);
-      works = await queryWorksD1(
-        db,
-        `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${radioFilter.sql}`,
-        radioFilter.params,
-        CUSTOM_WORK_ORDER_SQL
-      );
-    } else {
-      works = await queryWorksD1(
-        db,
-        `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND w.content_type = 'audio'`,
-        [],
-        CUSTOM_WORK_ORDER_SQL
-      );
+    const hasExternalSource = parseMultiUrlInput(settings.radio_gdrive_audio_url).length > 0;
+    let workTracks: ReturnType<typeof extractRadioTracksFromWorks> = [];
+
+    if (!hasExternalSource) {
+      const categories = await getCategoriesD1(db, true);
+      const radioCatIds = selectRadioCategoryIds(categories, settings.radio_category_ids_json);
+      let works: WorkItem[] = [];
+      if (radioCatIds.length > 0) {
+        const radioFilter = buildCategoryFilterSqlD1(radioCatIds);
+        works = await queryWorksD1(
+          db,
+          `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${radioFilter.sql}`,
+          radioFilter.params,
+          CUSTOM_WORK_ORDER_SQL
+        );
+      } else {
+        works = await queryWorksD1(
+          db,
+          `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND w.content_type = 'audio'`,
+          [],
+          CUSTOM_WORK_ORDER_SQL
+        );
+      }
+      workTracks = extractRadioTracksFromWorks(works, includeVideo);
     }
-    const workTracks = extractRadioTracksFromWorks(works, includeVideo);
+
     const [externalTracks, jingles] = await Promise.all([
       resolveRadioExternalTracks(settings.radio_gdrive_audio_url, settings.radio_station_name),
       resolveRadioJingles(settings.radio_jingle_url),
     ]);
-    const tracks = mergeRadioTracks(externalTracks, workTracks);
+    const { tracks, externalOnly } = assemblePublicRadioTracks(
+      settings.radio_gdrive_audio_url,
+      externalTracks,
+      workTracks
+    );
 
     if (path === '/api/public/radio.m3u') {
       const m3u = buildRadioM3uPlaylist(tracks, settings, url.origin);
@@ -1713,6 +1721,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
         live_active: isSettingEnabled(settings.radio_live_active),
         jingle_url: settings.radio_jingle_url,
         gdrive_audio_url: settings.radio_gdrive_audio_url,
+        gdrive_only: externalOnly,
         pinned_below_announcement: settings.radio_pinned_below_announcement === '1',
         effects_enabled: isSettingEnabled(settings.radio_effects_enabled),
         shuffle_enabled: isSettingEnabled(settings.radio_shuffle_enabled),

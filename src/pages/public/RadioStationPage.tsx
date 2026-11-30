@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ArrowRight,
   Check,
   CheckCircle2,
   Disc3,
@@ -52,7 +51,7 @@ async function copyTextSafe(text: string): Promise<boolean> {
 }
 
 export function RadioStationPage() {
-  const { settings, navigate, searchParams } = useApp();
+  const { settings, searchParams } = useApp();
   const {
     currentTrack,
     nextTrack,
@@ -124,22 +123,23 @@ export function RadioStationPage() {
   return (
     <div
       dir="rtl"
-      className={`min-h-screen flex flex-col justify-center py-6 px-4 sm:px-6 ${
-        theme.isDark ? 'bg-slate-950 text-white' : 'bg-slate-100 text-slate-900'
-      }`}
+      className={`min-h-screen w-full flex flex-col justify-between p-5 sm:p-8 lg:p-12 ${theme.studioHero} border-0 shadow-none`}
     >
-      <div className="max-w-4xl w-full mx-auto space-y-6">
+      <div className="flex-1 w-full flex flex-col justify-between gap-6 sm:gap-8">
         {/* Top Clean Standalone Header (hidden when ?embed=1) */}
         {!isEmbedOnly && (
           <header className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => navigate('/')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors cursor-pointer ${theme.controlBtn}`}
-            >
-              <ArrowRight className="w-4 h-4" />
-              <span>العودة إلى المنصة الرئيسية</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className={`text-xs sm:text-sm font-mono px-3 py-1 rounded-lg ${theme.accentBg} ${theme.accentText}`}>
+                98.4 FM • ON AIR
+              </span>
+              {liveActive && (
+                <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-rose-400">
+                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
+                  بث مباشر متاح الآن
+                </span>
+              )}
+            </div>
 
             <div className="relative" ref={shareBoxRef}>
               <button
@@ -196,12 +196,12 @@ export function RadioStationPage() {
           </header>
         )}
 
-        {/* Main Broadcast Studio Card */}
-        <section className={`rounded-3xl p-6 sm:p-8 space-y-6 ${theme.studioHero}`}>
+        {/* Full-Page Broadcast Studio Content */}
+        <section className="flex-1 flex flex-col justify-center gap-6 sm:gap-8 w-full">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-4 sm:gap-5">
               {hasRadioLogo ? (
-                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white/95 p-1.5 border border-white/25 shadow-md flex items-center justify-center shrink-0 relative">
+                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-white/95 p-2 border border-white/25 shadow-md flex items-center justify-center shrink-0 relative">
                   <img
                     key={resolvedRadioLogo}
                     src={resolvedRadioLogo}
@@ -215,38 +215,27 @@ export function RadioStationPage() {
                   )}
                 </div>
               ) : (
-                <div className={`w-16 h-16 rounded-2xl flex items-center justify-center shrink-0 relative ${theme.accentBg}`}>
-                  <Radio className={`w-8 h-8 ${theme.accentText}`} />
+                <div className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl flex items-center justify-center shrink-0 relative ${theme.accentBg}`}>
+                  <Radio className={`w-10 h-10 ${theme.accentText}`} />
                   {(playing || liveActive) && (
                     <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-rose-500 ring-2 ring-white animate-pulse" />
                   )}
                 </div>
               )}
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className={`text-xs font-mono px-2.5 py-0.5 rounded-md ${theme.accentBg} ${theme.accentText}`}>
-                    98.4 FM • ON AIR
-                  </span>
-                  {liveActive && (
-                    <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-400">
-                      <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
-                      بث مباشر متاح الآن
-                    </span>
-                  )}
-                </div>
-                <h1 className="font-display text-2xl sm:text-3xl font-bold mt-1.5">
+                <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold">
                   {stationName}
                 </h1>
-                <p className={`text-xs sm:text-sm mt-1 ${theme.subText}`}>{stationSubtitle}</p>
+                <p className={`text-sm sm:text-base mt-1.5 ${theme.subText}`}>{stationSubtitle}</p>
               </div>
             </div>
 
             {/* Dual Mode Switcher */}
-            <div className="inline-flex rounded-2xl p-1 border border-current/15 bg-black/15 self-start">
+            <div className="inline-flex rounded-2xl p-1.5 border border-current/15 bg-black/15 self-start md:self-center">
               <button
                 type="button"
                 onClick={() => switchMode('archive')}
-                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                   mode === 'archive' ? theme.pillActive : 'opacity-80 hover:opacity-100'
                 }`}
               >
@@ -256,7 +245,7 @@ export function RadioStationPage() {
               <button
                 type="button"
                 onClick={() => switchMode('live')}
-                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                   mode === 'live' ? theme.pillActive : 'opacity-80 hover:opacity-100'
                 }`}
               >
@@ -268,14 +257,14 @@ export function RadioStationPage() {
 
           {/* Animated Audio Equalizer Console */}
           {showVisualizer && (
-            <div className="h-16 rounded-2xl bg-black/20 border border-current/10 px-4 flex items-end justify-center gap-1.5 overflow-hidden py-3">
-              {[0.55, 0.85, 0.7, 0.95, 0.6, 0.8, 0.5, 0.9, 0.65, 0.75, 0.58, 0.88, 0.72, 0.92, 0.62, 0.82].map(
+            <div className="h-24 sm:h-32 rounded-2xl bg-black/20 border border-current/10 px-6 flex items-end justify-center gap-2 sm:gap-3 overflow-hidden py-4">
+              {[0.55, 0.85, 0.7, 0.95, 0.6, 0.8, 0.5, 0.9, 0.65, 0.75, 0.58, 0.88, 0.72, 0.92, 0.62, 0.82, 0.68, 0.9, 0.54, 0.78].map(
                 (speed, idx) => (
                   <span
                     key={idx}
                     style={{ ['--eq-speed' as string]: `${speed}s` }}
-                    className={`w-1.5 sm:w-2 rounded-full transition-all ${theme.visualizerBar} ${
-                      isAnimatingBars ? 'h-full radio-eq-bar' : 'h-2 opacity-35'
+                    className={`w-2 sm:w-2.5 rounded-full transition-all ${theme.visualizerBar} ${
+                      isAnimatingBars ? 'h-full radio-eq-bar' : 'h-2.5 opacity-35'
                     }`}
                   />
                 )
@@ -284,18 +273,18 @@ export function RadioStationPage() {
           )}
 
           {/* Now Playing Box */}
-          <div className="rounded-2xl bg-black/15 border border-current/10 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="rounded-2xl bg-black/15 border border-current/10 p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-4 min-w-0">
               {mode === 'archive' && currentTrack?.thumbnailUrl ? (
                 <img
                   src={currentTrack.thumbnailUrl}
                   alt={currentTrack.title}
                   referrerPolicy="no-referrer"
-                  className="w-16 h-16 rounded-xl object-cover border border-white/15 shrink-0"
+                  className="w-20 h-20 rounded-xl object-cover border border-white/15 shrink-0"
                 />
               ) : (
-                <div className={`w-16 h-16 rounded-xl flex items-center justify-center shrink-0 ${theme.accentBg}`}>
-                  <Disc3 className={`w-8 h-8 ${theme.accentText} ${playing ? 'animate-spin' : ''}`} />
+                <div className={`w-20 h-20 rounded-xl flex items-center justify-center shrink-0 ${theme.accentBg}`}>
+                  <Disc3 className={`w-9 h-9 ${theme.accentText} ${playing ? 'animate-spin' : ''}`} />
                 </div>
               )}
 
@@ -362,21 +351,21 @@ export function RadioStationPage() {
               <button
                 type="button"
                 onClick={togglePlay}
-                className={`inline-flex items-center gap-2 px-6 py-3 rounded-2xl text-sm font-bold transition-transform active:scale-95 cursor-pointer ${theme.primaryPlayBtn}`}
+                className={`inline-flex items-center gap-2.5 px-7 py-3.5 rounded-2xl text-sm sm:text-base font-bold transition-transform active:scale-95 cursor-pointer ${theme.primaryPlayBtn}`}
               >
                 {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
                 <span>{playing ? 'إيقاف مؤقت' : 'تشغيل الإذاعة الآن'}</span>
               </button>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={toggleMute}
                 aria-label={muted ? 'إلغاء الكتم' : 'كتم الصوت'}
-                className={`p-2.5 rounded-xl cursor-pointer ${theme.controlBtn}`}
+                className={`p-3 rounded-xl cursor-pointer ${theme.controlBtn}`}
               >
-                {muted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                {muted || volume === 0 ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
               </button>
               <input
                 type="range"
@@ -386,22 +375,22 @@ export function RadioStationPage() {
                 value={muted ? 0 : volume}
                 onChange={(e) => setVolume(Number(e.target.value))}
                 aria-label="مستوى الصوت"
-                className="w-24 accent-blue-500 cursor-pointer h-1.5"
+                className="w-28 sm:w-36 accent-blue-500 cursor-pointer h-1.5"
               />
             </div>
           </div>
-
-          {tickerText && (
-            <div className={`rounded-xl px-4 py-2 text-xs ${theme.tickerBg} flex items-center justify-between gap-4`}>
-              <span>{tickerText}</span>
-              {mode === 'archive' && nextTrack && (
-                <span className="hidden sm:inline opacity-80 shrink-0">
-                  الفقرة القادمة: {nextTrack.title}
-                </span>
-              )}
-            </div>
-          )}
         </section>
+
+        {tickerText && (
+          <footer className={`rounded-2xl px-5 py-3 text-xs sm:text-sm ${theme.tickerBg} flex flex-wrap items-center justify-between gap-4`}>
+            <span>{tickerText}</span>
+            {mode === 'archive' && nextTrack && (
+              <span className="opacity-80 shrink-0">
+                الفقرة القادمة: {nextTrack.title}
+              </span>
+            )}
+          </footer>
+        )}
       </div>
     </div>
   );

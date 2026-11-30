@@ -2672,14 +2672,15 @@ export function AdminSettingsPage() {
                         تحكم كامل في إظهار أو إخفاء المشغل العائم أسفل المنصة، بث مقاطع الإذاعة المدرسية و Club Media عشوائياً كصوت مع مؤثرات وفواصل إذاعية، وربط رابط البث المباشر.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => navigate('/radio-bara3im-aljanoub')}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1E40AF] text-white text-xs font-medium hover:bg-[#1E3A8A] cursor-pointer shrink-0"
+                    <a
+                      href="/radio-bara3im-aljanoub"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1E40AF] text-white text-xs font-medium hover:bg-[#1E3A8A] shrink-0"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>معاينة صفحة الإذاعة المستقلة</span>
-                    </button>
+                    </a>
                   </div>
 
                   {/* Enable / Collapse / Pin Toggles */}
@@ -2968,7 +2969,7 @@ export function AdminSettingsPage() {
                         className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-xs text-left leading-relaxed"
                       />
                       <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                        انسخ رابط مجلد Google Drive عام (Anyone with the link) يحتوي على صوتيات الإذاعة؛ سيتم تشغيل ملف عشوائي منها ثم فاصل إعلاني بالتناوب.
+                        انسخ رابط مجلد Google Drive عام (Anyone with the link) يحتوي على ملفات أو مجلدات فرعية لصوتيات الإذاعة؛ سيتم قراءة جميع الملفات والمجلدات الفرعية حصرياً وتشغيلها عشوائياً بالتناوب مع الفواصل.
                       </p>
                     </div>
 
@@ -2987,7 +2988,7 @@ export function AdminSettingsPage() {
                         className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-xs text-left leading-relaxed"
                       />
                       <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                        يدعم رابط مجلد Google Drive عام أو عدة روابط (سطر لكل رابط). تُشغَّل الفواصل الإعلانية عشوائياً بين كل مقطع إذاعي وآخر.
+                        يدعم رابط مجلد Google Drive (مع مجلداته الفرعية) أو روابط مباشرة. يتم تشغيل ملف عشوائي من هذا المجلد كفاصل بين كل ملف وآخر من صوتيات الإذاعة.
                       </p>
                     </div>
                   </div>

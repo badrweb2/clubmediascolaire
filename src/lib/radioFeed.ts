@@ -5,7 +5,11 @@ import {
   normalizeImageUrl,
 } from './mediaUtils.ts';
 import { isSettingEnabled, parseRadioCategoryIdsJson } from './settingsDefaults.ts';
-import { buildGdriveAudioProxyUrl, resolveMultiAudioSourceEntries } from './gdriveFolder.ts';
+import {
+  buildGdriveAudioProxyUrl,
+  parseMultiUrlInput,
+  resolveMultiAudioSourceEntries,
+} from './gdriveFolder.ts';
 import type { Category, PlatformSettings, RadioJingleItem, RadioTrack, WorkItem } from '../types.ts';
 
 /**
@@ -227,6 +231,24 @@ export function mergeRadioTracks(
     merged.push(t);
   }
   return merged;
+}
+
+export function assemblePublicRadioTracks(
+  gdriveAudioUrlInput: string | undefined,
+  externalTracks: RadioTrack[],
+  workTracks: RadioTrack[]
+): { tracks: RadioTrack[]; externalOnly: boolean } {
+  const hasConfiguredExternal = parseMultiUrlInput(gdriveAudioUrlInput).length > 0;
+  if (hasConfiguredExternal) {
+    return {
+      tracks: mergeRadioTracks(externalTracks, []),
+      externalOnly: true,
+    };
+  }
+  return {
+    tracks: workTracks,
+    externalOnly: false,
+  };
 }
 
 export function buildRadioM3uPlaylist(

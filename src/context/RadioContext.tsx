@@ -113,6 +113,8 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
 
   const effectsEnabled = isSettingEnabled(settings.radio_effects_enabled);
   const shuffleEnabled = isSettingEnabled(settings.radio_shuffle_enabled);
+  const hasExternalGdriveAudio = (settings.radio_gdrive_audio_url || '').trim().length > 0;
+  const effectiveShuffle = shuffleEnabled || hasExternalGdriveAudio;
   const liveStreamUrl = (settings.radio_live_stream_url || '').trim();
   const hasLiveStream = Boolean(liveStreamUrl && isSafeUrl(liveStreamUrl));
   const liveActive = hasLiveStream && isSettingEnabled(settings.radio_live_active);
@@ -134,7 +136,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       const fetchedJingles = Array.isArray(data.jingles) ? data.jingles : [];
       setTracks(fetched);
       setJingles(fetchedJingles);
-      const nextQueue = shuffleEnabled ? shuffleArray(fetched) : fetched;
+      const nextQueue = effectiveShuffle ? shuffleArray(fetched) : fetched;
       setQueue(nextQueue);
       setCurrentIndex((prev) => (prev < nextQueue.length ? prev : 0));
     } catch {
@@ -142,7 +144,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [shuffleEnabled]);
+  }, [effectiveShuffle]);
 
   useEffect(() => {
     refreshRadioFeed();
@@ -222,7 +224,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
         setJingleLabel('');
 
         let nextIdx = (currentIndexRef.current + delta + list.length) % list.length;
-        if (delta === 1 && currentIndexRef.current === list.length - 1 && shuffleEnabled && list.length > 2) {
+        if (delta === 1 && currentIndexRef.current === list.length - 1 && effectiveShuffle && list.length > 1) {
           const reshuffled = shuffleArray(list);
           setQueue(reshuffled);
           nextIdx = 0;
@@ -232,7 +234,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
         advanceInProgressRef.current = false;
       }
     },
-    [effectsEnabled, shuffleEnabled]
+    [effectsEnabled, effectiveShuffle]
   );
 
   const startRandomAdJingle = useCallback(() => {

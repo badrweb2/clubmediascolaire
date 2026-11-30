@@ -63,47 +63,80 @@ function stripTags(html: string): string {
   return decodeHtmlEntities(html.replace(/<[^>]+>/g, ' '));
 }
 
-export function parseGoogleDriveEmbeddedFolderHtml(html: string): ResolvedDriveAudioEntry[] {
-  const results: ResolvedDriveAudioEntry[] = [];
-  const seenIds = new Set<string>();
+export interface ParsedDriveFolderPage {
+  files: ResolvedDriveAudioEntry[];
+  subfolderIds: string[];
+}
+
+export function parseGoogleDriveEmbeddedFolderPage(
+  html: string,
+  currentFolderId?: string
+): ParsedDriveFolderPage {
+  const files: ResolvedDriveAudioEntry[] = [];
+  const subfolderIds: string[] = [];
+  const seenFileIds = new Set<string>();
+  const seenFolderIds = new Set<string>();
+  if (currentFolderId) seenFolderIds.add(currentFolderId);
 
   // Strategy 1: Parse flip-entry blocks from drive.google.com/embeddedfolderview
   const entryRegex = /id="entry-([a-zA-Z0-9_-]{10,})"([\s\S]*?)(?=<div[^>]+id="entry-|<\/body>|$)/gi;
   let match: RegExpExecArray | null;
   while ((match = entryRegex.exec(html)) !== null) {
-    const fileId = match[1];
+    const entryId = match[1];
     const block = match[2] || '';
-    if (seenIds.has(fileId)) continue;
-    if (/\/drive\/(?:u\/\d+\/)?folders\//i.test(block) || /folder\.png|ic_folder/i.test(block)) {
+
+    const folderHrefMatch = block.match(/\/drive\/(?:u\/\d+\/)?folders\/([a-zA-Z0-9_-]{10,})/i);
+    const isFolderEntry =
+      Boolean(folderHrefMatch) ||
+      /folder\.png|ic_folder|_folder_|alt=["']Folder["']/i.test(block);
+
+    if (isFolderEntry) {
+      const subId = folderHrefMatch?.[1] || entryId;
+      if (subId && !seenFolderIds.has(subId)) {
+        seenFolderIds.add(subId);
+        subfolderIds.push(subId);
+      }
       continue;
     }
 
+    if (seenFileIds.has(entryId)) continue;
     const titleMatch = block.match(/class="flip-entry-title"[^>]*>([\s\S]*?)<\/div>/i);
     const rawTitle = titleMatch ? stripTags(titleMatch[1]) : '';
     if (rawTitle && NON_AUDIO_EXT_RE.test(rawTitle)) {
       continue;
     }
 
-    seenIds.add(fileId);
-    results.push({
-      fileId,
-      title: rawTitle ? rawTitle.replace(/\.[a-z0-9]{2,5}$/i, '') : `ملف صوتي (${fileId.slice(0, 6)})`,
-      streamUrl: buildGdriveAudioProxyUrl(fileId),
-      originalUrl: `https://drive.google.com/file/d/${fileId}/view`,
+    seenFileIds.add(entryId);
+    files.push({
+      fileId: entryId,
+      title: rawTitle ? rawTitle.replace(/\.[a-z0-9]{2,5}$/i, '') : `ملف صوتي (${entryId.slice(0, 6)})`,
+      streamUrl: buildGdriveAudioProxyUrl(entryId),
+      originalUrl: `https://drive.google.com/file/d/${entryId}/view`,
     });
   }
 
-  // Strategy 2: Fallback direct /file/d/ID links if Drive changes markup
-  if (results.length === 0) {
-    const linkRegex = /href="https:\/\/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,})[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
+  // Strategy 2: Fallback direct /folders/ID and /file/d/ID links if Drive changes markup
+  const folderLinkRegex =
+    /href="https:\/\/drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\/([a-zA-Z0-9_-]{10,})[^"]*"/gi;
+  while ((match = folderLinkRegex.exec(html)) !== null) {
+    const subId = match[1];
+    if (subId && !seenFolderIds.has(subId)) {
+      seenFolderIds.add(subId);
+      subfolderIds.push(subId);
+    }
+  }
+
+  if (files.length === 0) {
+    const linkRegex =
+      /href="https:\/\/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,})[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
     while ((match = linkRegex.exec(html)) !== null) {
       const fileId = match[1];
-      if (seenIds.has(fileId)) continue;
+      if (seenFileIds.has(fileId)) continue;
       const rawTitle = stripTags(match[2] || '');
       if (rawTitle && NON_AUDIO_EXT_RE.test(rawTitle)) continue;
 
-      seenIds.add(fileId);
-      results.push({
+      seenFileIds.add(fileId);
+      files.push({
         fileId,
         title: rawTitle ? rawTitle.replace(/\.[a-z0-9]{2,5}$/i, '') : `ملف صوتي (${fileId.slice(0, 6)})`,
         streamUrl: buildGdriveAudioProxyUrl(fileId),
@@ -112,14 +145,16 @@ export function parseGoogleDriveEmbeddedFolderHtml(html: string): ResolvedDriveA
     }
   }
 
-  return results;
+  return { files, subfolderIds };
 }
 
-export async function fetchGoogleDriveFolderAudioFiles(
-  folderId: string
-): Promise<ResolvedDriveAudioEntry[]> {
+export function parseGoogleDriveEmbeddedFolderHtml(html: string): ResolvedDriveAudioEntry[] {
+  return parseGoogleDriveEmbeddedFolderPage(html).files;
+}
+
+async function fetchSingleGoogleDriveFolderPage(folderId: string): Promise<ParsedDriveFolderPage> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 5000);
+  const timeoutId = setTimeout(() => controller.abort(), 5500);
   try {
     const targetUrl = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`;
     const res = await fetch(targetUrl, {
@@ -130,14 +165,53 @@ export async function fetchGoogleDriveFolderAudioFiles(
         Accept: 'text/html,application/xhtml+xml',
       },
     });
-    if (!res.ok) return [];
+    if (!res.ok) return { files: [], subfolderIds: [] };
     const html = await res.text();
-    return parseGoogleDriveEmbeddedFolderHtml(html);
+    return parseGoogleDriveEmbeddedFolderPage(html, folderId);
   } catch {
-    return [];
+    return { files: [], subfolderIds: [] };
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+export async function fetchGoogleDriveFolderAudioFiles(
+  rootFolderId: string
+): Promise<ResolvedDriveAudioEntry[]> {
+  const MAX_DEPTH = 5;
+  const MAX_FOLDERS = 40;
+  const CONCURRENCY = 4;
+
+  const visitedFolders = new Set<string>([rootFolderId]);
+  const seenFileIds = new Set<string>();
+  const allFiles: ResolvedDriveAudioEntry[] = [];
+  const queue: Array<{ id: string; depth: number }> = [{ id: rootFolderId, depth: 0 }];
+
+  while (queue.length > 0) {
+    const batch = queue.splice(0, CONCURRENCY);
+    const pages = await Promise.all(batch.map((item) => fetchSingleGoogleDriveFolderPage(item.id)));
+
+    for (let i = 0; i < batch.length; i++) {
+      const parentDepth = batch[i].depth;
+      const page = pages[i];
+
+      for (const file of page.files) {
+        if (seenFileIds.has(file.fileId)) continue;
+        seenFileIds.add(file.fileId);
+        allFiles.push(file);
+      }
+
+      if (parentDepth < MAX_DEPTH) {
+        for (const subId of page.subfolderIds) {
+          if (visitedFolders.has(subId) || visitedFolders.size >= MAX_FOLDERS) continue;
+          visitedFolders.add(subId);
+          queue.push({ id: subId, depth: parentDepth + 1 });
+        }
+      }
+    }
+  }
+
+  return allFiles;
 }
 
 function titleFromDirectAudioUrl(rawUrl: string, fallbackPrefix: string, index: number): string {
