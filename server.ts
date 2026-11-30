@@ -33,12 +33,20 @@ import { isSafeUrl, normalizeImageUrl, parseMediaUrlClient } from './src/lib/med
 import {
   ALL_ADMIN_PERMISSIONS,
   SETTING_KEYS,
+  VALID_GALLERY_LAYOUT_MODES,
+  VALID_RADIO_THEMES,
   VALID_SOCIAL_ICONS,
   VALID_UI_SOUND_PRESETS,
   isSafeSocialUrl,
+  isSettingEnabled,
 } from './src/lib/settingsDefaults.ts';
+import {
+  buildRadioM3uPlaylist,
+  extractRadioTracksFromWorks,
+  selectRadioCategoryIds,
+} from './src/lib/radioFeed.ts';
 import { isSafeBackgroundValue, normalizeBackgroundValue } from './src/lib/themePresets.ts';
-import type { AdminUserSummary, ContentType, ExtraMediaItem, PublishStatus, SourceMethod } from './src/types.ts';
+import type { AdminUserSummary, ContentType, ExtraMediaItem, PublishStatus, SourceMethod, WorkItem } from './src/types.ts';
 
 initDatabase();
 
@@ -246,6 +254,62 @@ app.get('/api/public/bootstrap', (_req, res) => {
       projectCorner,
     },
   });
+});
+
+function loadPublicRadioPayload() {
+  const settings = getSettings();
+  const categories = getCategoriesWithCounts(true);
+  const radioCatIds = selectRadioCategoryIds(categories, settings.radio_category_ids_json);
+  const includeVideo = isSettingEnabled(settings.radio_include_video_as_audio);
+
+  let works: WorkItem[] = [];
+  if (radioCatIds.length > 0) {
+    const radioFilter = buildCategoryFilterSql(radioCatIds);
+    works = queryWorksWithJoins(
+      `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${radioFilter.sql}`,
+      radioFilter.params,
+      CUSTOM_WORK_ORDER_SQL
+    );
+  } else {
+    works = queryWorksWithJoins(
+      `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND w.content_type = 'audio'`,
+      [],
+      CUSTOM_WORK_ORDER_SQL
+    );
+  }
+
+  const tracks = extractRadioTracksFromWorks(works, includeVideo);
+  return { settings, tracks };
+}
+
+app.get('/api/public/radio', (_req, res) => {
+  const { settings, tracks } = loadPublicRadioPayload();
+  res.json({
+    station: {
+      name: settings.radio_station_name,
+      subtitle: settings.radio_station_subtitle,
+      ticker: settings.radio_ticker_text,
+      theme: settings.radio_theme,
+      live_stream_url: settings.radio_live_stream_url,
+      live_active: isSettingEnabled(settings.radio_live_active),
+      jingle_url: settings.radio_jingle_url,
+      effects_enabled: isSettingEnabled(settings.radio_effects_enabled),
+      shuffle_enabled: isSettingEnabled(settings.radio_shuffle_enabled),
+      show_visualizer: isSettingEnabled(settings.radio_show_visualizer),
+      include_video_as_audio: isSettingEnabled(settings.radio_include_video_as_audio),
+    },
+    tracks,
+    total: tracks.length,
+  });
+});
+
+app.get('/api/public/radio.m3u', (req, res) => {
+  const { settings, tracks } = loadPublicRadioPayload();
+  const origin = `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
+  const m3u = buildRadioM3uPlaylist(tracks, settings, origin);
+  res.setHeader('Content-Type', 'audio/x-mpegurl; charset=utf-8');
+  res.setHeader('Content-Disposition', 'inline; filename="radio-bara3im-aljanoub.m3u"');
+  res.send(m3u);
 });
 
 app.post('/api/public/visit', (req, res) => {
@@ -1487,6 +1551,46 @@ app.put('/api/admin/settings', requirePermission('manage_settings'), (req, res) 
         } catch {
           res.status(400).json({ error: 'صيغة بيانات روابط التواصل الاجتماعي غير صالحة.' });
           return;
+        }
+      }
+      if ((key === 'radio_live_stream_url' || key === 'radio_jingle_url') && trimmed) {
+        if (!isSafeUrl(trimmed)) {
+          res.status(400).json({
+            error: `الرابط المدخل للحقل ${key} غير صالح (يجب أن يبدأ بـ https:// أو http://).`,
+          });
+          return;
+        }
+      }
+      if (key === 'radio_category_ids_json') {
+        try {
+          const parsed = JSON.parse(trimmed || '[]');
+          if (!Array.isArray(parsed)) {
+            res.status(400).json({ error: 'قائمة محاور البث الإذاعي غير صالحة.' });
+            return;
+          }
+          const cleanIds = Array.from(
+            new Set(
+              parsed.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0)
+            )
+          );
+          trimmed = JSON.stringify(cleanIds);
+        } catch {
+          res.status(400).json({ error: 'صيغة محاور البث الإذاعي غير صالحة.' });
+          return;
+        }
+      }
+      if (key === 'radio_theme') {
+        if (!VALID_RADIO_THEMES.includes(trimmed as (typeof VALID_RADIO_THEMES)[number])) {
+          trimmed = 'studio-classic';
+        }
+      }
+      if (key === 'gallery_layout_mode') {
+        if (
+          !VALID_GALLERY_LAYOUT_MODES.includes(
+            trimmed as (typeof VALID_GALLERY_LAYOUT_MODES)[number]
+          )
+        ) {
+          trimmed = 'grid';
         }
       }
       upsert.run(key, trimmed);

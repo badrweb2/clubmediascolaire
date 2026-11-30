@@ -1,6 +1,8 @@
 import type {
   FaqItem,
+  GalleryLayoutMode,
   PlatformSettings,
+  RadioThemeId,
   SocialIconKey,
   SocialLinkItem,
   UiSoundPreset,
@@ -105,6 +107,92 @@ export const SOCIAL_ICON_OPTIONS: Array<{ value: SocialIconKey; label: string }>
   { value: 'mail', label: 'بريد إلكتروني (Email)' },
 ];
 
+export const VALID_RADIO_THEMES: RadioThemeId[] = [
+  'studio-classic',
+  'emerald-educational',
+  'kids-bara3im',
+  'retro-wood',
+  'glass-modern',
+];
+
+export const RADIO_THEME_OPTIONS: Array<{
+  id: RadioThemeId;
+  label: string;
+  description: string;
+  swatch: [string, string];
+}> = [
+  {
+    id: 'studio-classic',
+    label: 'استوديو الإذاعة الكلاسيكي',
+    description: 'تصميم احترافي داكن بأضواء مؤشر البث الأزرق',
+    swatch: ['#0F172A', '#3B82F6'],
+  },
+  {
+    id: 'emerald-educational',
+    label: 'الموجة الخضراء التربوية',
+    description: 'مظهر مدرسي هادئ بدرجات الأخضر الزمردي',
+    swatch: ['#064E3B', '#10B981'],
+  },
+  {
+    id: 'kids-bara3im',
+    label: 'براعم الجنوب المبهج (طفولي)',
+    description: 'ألوان دافئة ومشرقة مناسبة لتلاميذ المدرسة',
+    swatch: ['#EA580C', '#FACC15'],
+  },
+  {
+    id: 'retro-wood',
+    label: 'مذياع خشبي تراثي (Retro FM)',
+    description: 'طابع المذياع الكلاسيكي الدافئ بدرجات العنبر والخشب',
+    swatch: ['#451A03', '#F59E0B'],
+  },
+  {
+    id: 'glass-modern',
+    label: 'بطاقة عصرية فاتحة',
+    description: 'تصميم أبيض ناصع ومتكامل مع خلفيات المنصة',
+    swatch: ['#FFFFFF', '#1E40AF'],
+  },
+];
+
+export const VALID_GALLERY_LAYOUT_MODES: GalleryLayoutMode[] = [
+  'grid',
+  'showcase',
+  'masonry',
+  'carousel',
+  'magazine',
+];
+
+export const GALLERY_LAYOUT_OPTIONS: Array<{
+  id: GalleryLayoutMode;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'grid',
+    label: 'شبكة بطاقات متناسقة',
+    description: 'عرض جميع الصور في شبكة منظمة ومتوازنة مع إمكانية النقر للتكبير',
+  },
+  {
+    id: 'showcase',
+    label: 'صورة رئيسية كبرى + شريط مصغرات',
+    description: 'صورة كبيرة بارزة مع شريط صور مصغرة بالأسفل وتكبير مباشر عند النقر',
+  },
+  {
+    id: 'masonry',
+    label: 'معرض فني متدرج (Masonry)',
+    description: 'أعمدة فنية متجاوبة تحافظ على الأبعاد الطبيعية لكل صورة',
+  },
+  {
+    id: 'carousel',
+    label: 'شريط عرض أفقي متتابع (Slider)',
+    description: 'تمرير أفقي سلس بين الصور مع أزرار تنقل وتكبير عند النقر',
+  },
+  {
+    id: 'magazine',
+    label: 'عرض مجلة بانورامي',
+    description: 'إبراز الصورة الأولى بحجم كبير وبجانبها باقي الصور الإضافية',
+  },
+];
+
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   school_name: 'مدرسة الحسن الداخل',
   platform_title: 'المنصة التعليمية لمدرسة الحسن الداخل',
@@ -194,6 +282,24 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   hero_extra_covers_json: '[]',
   ui_sound_preset: 'classic',
   social_links_json: JSON.stringify(DEFAULT_SOCIAL_LINKS),
+  radio_enabled: '1',
+  radio_station_name: 'إذاعة براعم الجنوب',
+  radio_station_subtitle: 'الإذاعة التربوية المستمرة — مدرسة الحسن الداخل',
+  radio_ticker_text:
+    'مرحباً بكم على موجات إذاعة براعم الجنوب — بث متواصل لإبداعات الإذاعة المدرسية ومقاطع النادي الإعلامي Club Media',
+  radio_theme: 'studio-classic',
+  radio_category_ids_json: '[]',
+  radio_live_stream_url: '',
+  radio_live_active: '0',
+  radio_jingle_url: '',
+  radio_effects_enabled: '1',
+  radio_shuffle_enabled: '1',
+  radio_show_visualizer: '1',
+  radio_include_video_as_audio: '1',
+  radio_default_collapsed: '0',
+  gallery_layout_mode: 'grid',
+  gallery_click_zoom: '1',
+  gallery_show_captions: '1',
 };
 
 export const ALL_ADMIN_PERMISSIONS = [
@@ -241,6 +347,8 @@ const EXPLICIT_EMPTY_ALLOWED_PREFIXES = [
   'hidden_nav_',
   'custom_nav_',
   'social_',
+  'radio_',
+  'gallery_',
 ];
 
 export function mergePlatformSettings(rawMap: Record<string, string | undefined>): PlatformSettings {
@@ -381,6 +489,22 @@ export function parseMultilineList(raw: string): string[] {
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
+}
+
+export function parseRadioCategoryIdsJson(raw: string | undefined): number[] {
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(
+      new Set(
+        parsed
+          .map((n) => Number(n))
+          .filter((n) => Number.isInteger(n) && n > 0)
+      )
+    );
+  } catch {
+    return [];
+  }
 }
 
 export function isSettingEnabled(val: string | undefined): boolean {

@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowUp, ShieldAlert } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext.tsx';
+import { RadioProvider } from './context/RadioContext.tsx';
 import { VisitorHeader } from './components/VisitorHeader.tsx';
 import { VisitorFooter } from './components/VisitorFooter.tsx';
+import { FloatingRadioPlayer } from './components/FloatingRadioPlayer.tsx';
 import { HomePage } from './pages/public/HomePage.tsx';
 import { CatalogPage } from './pages/public/CatalogPage.tsx';
 import { WorkDetailPage } from './pages/public/WorkDetailPage.tsx';
 import { AboutPage } from './pages/public/AboutPage.tsx';
+import { RadioStationPage } from './pages/public/RadioStationPage.tsx';
 import { AdminLoginPage } from './pages/admin/AdminLoginPage.tsx';
 import { AdminLayout } from './pages/admin/AdminLayout.tsx';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage.tsx';
@@ -131,6 +134,10 @@ function RouterView() {
     );
   }
 
+  if (pathname === '/radio-bara3im-aljanoub') {
+    return <RadioStationPage />;
+  }
+
   // Public Visitor Interface (zero admin affordances)
   let publicContent: React.ReactNode = <HomePage />;
   let routeBgRaw = settings.bg_home || settings.bg_site;
@@ -179,15 +186,20 @@ function RouterView() {
 
   const pageBackgroundStyle = resolveBackgroundStyle(routeBgRaw);
   const backToTopEnabled = isSettingEnabled(settings.show_back_to_top);
+  const radioEnabled = isSettingEnabled(settings.radio_enabled);
 
   return (
     <div
       style={pageBackgroundStyle}
-      className="min-h-screen flex flex-col bg-[#F8FAFC] transition-colors duration-300"
+      className={`min-h-screen flex flex-col bg-[#F8FAFC] transition-colors duration-300 ${
+        radioEnabled ? 'pb-24' : ''
+      }`}
     >
       <VisitorHeader />
       <main className="flex-1">{publicContent}</main>
       <VisitorFooter />
+
+      {radioEnabled && <FloatingRadioPlayer />}
 
       {backToTopEnabled && showBackToTop && (
         <button
@@ -196,7 +208,9 @@ function RouterView() {
           style={{ backgroundColor: settings.primary_color || '#1E40AF' }}
           title="العودة للأعلى"
           aria-label="العودة للأعلى"
-          className="fixed bottom-6 left-6 z-40 w-11 h-11 rounded-full text-white shadow-lg flex items-center justify-center transition-all duration-300 hover:scale-110 hover:shadow-xl active:scale-95 cursor-pointer"
+          className={`fixed left-6 z-40 w-11 h-11 rounded-full text-white shadow-lg flex items-center justify-center transition-all duration-300 hover:scale-110 hover:shadow-xl active:scale-95 cursor-pointer ${
+            radioEnabled ? 'bottom-28' : 'bottom-6'
+          }`}
         >
           <ArrowUp className="w-5 h-5" />
         </button>
@@ -208,7 +222,9 @@ function RouterView() {
 export default function App() {
   return (
     <AppProvider>
-      <RouterView />
+      <RadioProvider>
+        <RouterView />
+      </RadioProvider>
     </AppProvider>
   );
 }

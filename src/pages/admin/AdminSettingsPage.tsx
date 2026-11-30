@@ -6,7 +6,9 @@ import {
   CheckCircle2,
   Copy,
   Edit3,
+  ExternalLink,
   Image as ImageIcon,
+  Images,
   Info,
   KeyRound,
   LayoutTemplate,
@@ -14,10 +16,12 @@ import {
   Megaphone,
   Palette,
   Plus,
+  Radio,
   RotateCcw,
   Save,
   Shield,
   Sliders,
+  Sparkles,
   Trash2,
   UserPlus,
   Users,
@@ -37,6 +41,8 @@ import {
   BUILTIN_NAV_ITEMS,
   DEFAULT_PLATFORM_SETTINGS,
   DEFAULT_SOCIAL_LINKS,
+  GALLERY_LAYOUT_OPTIONS,
+  RADIO_THEME_OPTIONS,
   SOCIAL_ICON_OPTIONS,
   UI_SOUND_PRESET_OPTIONS,
   isSafeSocialUrl,
@@ -45,6 +51,7 @@ import {
   parseFaqJson,
   parseHeroExtraCoversJson,
   parseHiddenNavKeys,
+  parseRadioCategoryIdsJson,
   parseSocialLinksJson,
 } from '../../lib/settingsDefaults.ts';
 import {
@@ -60,6 +67,8 @@ import {
   setUiSoundPreset,
   setUiSoundsEnabled,
 } from '../../lib/uiSounds.ts';
+import { playRadioTransitionStinger } from '../../lib/radioEffects.ts';
+import { resolveRadioTheme } from '../../lib/radioThemes.ts';
 import type {
   AdminPermission,
   AdminUserSummary,
@@ -105,6 +114,7 @@ const INTERNAL_ROUTE_OPTIONS = [
   { value: '/competitions', label: 'قسم المسابقات' },
   { value: '/designs', label: 'قسم التصاميم والإبداعات' },
   { value: '/works', label: 'المعرض الكامل' },
+  { value: '/radio-bara3im-aljanoub', label: 'إذاعة براعم الجنوب (صفحة مستقلة)' },
   { value: '/about', label: 'حول المنصة' },
 ];
 
@@ -148,7 +158,7 @@ const BACKGROUND_FIELDS: Array<{
   },
 ];
 
-type SettingsTab = 'identity' | 'sections' | 'about' | 'security';
+type SettingsTab = 'identity' | 'sections' | 'radio' | 'about' | 'security';
 
 export function AdminSettingsPage() {
   const {
@@ -159,6 +169,7 @@ export function AdminSettingsPage() {
     token,
     categories,
     hasPermission,
+    navigate,
   } = useApp();
 
   const canManageSettings = hasPermission('manage_settings');
@@ -176,6 +187,8 @@ export function AdminSettingsPage() {
   const [heroExtraCovers, setHeroExtraCovers] = useState<string[]>([]);
   const [newHeroExtraUrl, setNewHeroExtraUrl] = useState('');
   const [socialLinks, setSocialLinks] = useState<SocialLinkItem[]>(DEFAULT_SOCIAL_LINKS);
+  const [radioCategoryIds, setRadioCategoryIds] = useState<number[]>([]);
+  const [copiedRadioKey, setCopiedRadioKey] = useState<string | null>(null);
   const [newSocialLabel, setNewSocialLabel] = useState('');
   const [newSocialUrl, setNewSocialUrl] = useState('');
   const [newSocialIcon, setNewSocialIcon] = useState<SocialIconKey>('website');
@@ -239,6 +252,7 @@ export function AdminSettingsPage() {
         setHiddenNavKeys(parseHiddenNavKeys(res.settings.hidden_nav_keys_json));
         setHeroExtraCovers(parseHeroExtraCoversJson(res.settings.hero_extra_covers_json));
         setSocialLinks(parseSocialLinksJson(res.settings.social_links_json));
+        setRadioCategoryIds(parseRadioCategoryIdsJson(res.settings.radio_category_ids_json));
       })
       .catch(() => {})
       .finally(() => setLoading(false));
@@ -319,6 +333,7 @@ export function AdminSettingsPage() {
         hero_extra_covers_json: JSON.stringify(cleanedHeroExtras),
         ui_sound_preset: merged.ui_sound_preset || 'classic',
         social_links_json: JSON.stringify(cleanedSocialLinks),
+        radio_category_ids_json: JSON.stringify(radioCategoryIds),
       };
 
       const res = await apiFetch<{ settings: PlatformSettings }>('/api/admin/settings', {
@@ -331,6 +346,7 @@ export function AdminSettingsPage() {
       setHiddenNavKeys(parseHiddenNavKeys(res.settings.hidden_nav_keys_json));
       setHeroExtraCovers(parseHeroExtraCoversJson(res.settings.hero_extra_covers_json));
       setSocialLinks(parseSocialLinksJson(res.settings.social_links_json));
+      setRadioCategoryIds(parseRadioCategoryIdsJson(res.settings.radio_category_ids_json));
       setUiSoundPreset(res.settings.ui_sound_preset);
       await refreshPublicBootstrap();
       setFeedback({
@@ -635,6 +651,26 @@ export function AdminSettingsPage() {
     setter(list.includes(perm) ? list.filter((p) => p !== perm) : [...list, perm]);
   };
 
+  const toggleRadioCategoryId = (catId: number) => {
+    setRadioCategoryIds((prev) =>
+      prev.includes(catId) ? prev.filter((id) => id !== catId) : [...prev, catId]
+    );
+  };
+
+  const handleCopyRadioLink = async (key: string, pathOrUrl: string) => {
+    try {
+      const full =
+        pathOrUrl.startsWith('/') && typeof window !== 'undefined'
+          ? `${window.location.origin}${pathOrUrl}`
+          : pathOrUrl;
+      await navigator.clipboard.writeText(full);
+      setCopiedRadioKey(key);
+      setTimeout(() => setCopiedRadioKey((p) => (p === key ? null : p)), 2000);
+    } catch {
+      setCopiedRadioKey(null);
+    }
+  };
+
   const allTabs: Array<{
     id: SettingsTab;
     label: string;
@@ -643,6 +679,7 @@ export function AdminSettingsPage() {
   }> = [
     { id: 'identity', label: 'الهوية والخلفيات والثيمات', icon: Palette, visible: canManageSettings },
     { id: 'sections', label: 'القائمة والأقسام وإعدادات أخرى', icon: LayoutTemplate, visible: canManageSettings },
+    { id: 'radio', label: 'الراديو المباشر وعرض الصور', icon: Radio, visible: canManageSettings },
     { id: 'about', label: 'حول المنصة والإشراف والأسئلة', icon: Info, visible: canManageSettings },
     {
       id: 'security',
@@ -2186,7 +2223,509 @@ export function AdminSettingsPage() {
               </div>
             )}
 
-            {/* TAB 3: About Platform, Supervisor & FAQ */}
+            {/* TAB 3: Radio Station Control Panel & Gallery Layout Settings */}
+            {activeTab === 'radio' && (
+              <div className="space-y-6">
+                {/* Floating & Standalone Radio Control Panel */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                        <Radio className="w-5 h-5 text-[#1E40AF]" />
+                        <span>لوحة تحكم مشغل الراديو المستمر (إذاعة براعم الجنوب)</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-1">
+                        تحكم كامل في إظهار أو إخفاء المشغل العائم أسفل المنصة، بث مقاطع الإذاعة المدرسية و Club Media عشوائياً كصوت مع مؤثرات وفواصل إذاعية، وربط رابط البث المباشر.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/radio-bara3im-aljanoub')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1E40AF] text-white text-xs font-medium hover:bg-[#1E3A8A] cursor-pointer shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>معاينة صفحة الإذاعة المستقلة</span>
+                    </button>
+                  </div>
+
+                  {/* Enable / Collapse Toggles */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2.5 cursor-pointer text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={isSettingEnabled(form.radio_enabled)}
+                        onChange={() => toggleFlag('radio_enabled')}
+                        className="w-4 h-4 accent-[#1E40AF] rounded"
+                      />
+                      <span>إظهار مشغّل الراديو العائم المستمر أسفل المنصة للزوار</span>
+                    </label>
+
+                    <label className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2.5 cursor-pointer text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.radio_default_collapsed === '1'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            radio_default_collapsed:
+                              f.radio_default_collapsed === '1' ? '0' : '1',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF] rounded"
+                      />
+                      <span>بدء تشغيل المشغّل العائم في الوضع المصغّر عند دخول الزائر</span>
+                    </label>
+                  </div>
+
+                  {/* Shareable Radio & Audio Feed Links Box */}
+                  <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/40 space-y-3">
+                    <div className="text-xs font-bold text-[#1E40AF] flex items-center gap-1.5">
+                      <Link2 className="w-4 h-4" />
+                      <span>روابط مشاركة الإذاعة وروابط البث الصوتي الجاهزة للنسخ</span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-medium text-slate-700">
+                          رابط صفحة الإذاعة المستقلة (للمشاركة والتضمين المنفرد):
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            readOnly
+                            dir="ltr"
+                            value={
+                              typeof window !== 'undefined'
+                                ? `${window.location.origin}/radio-bara3im-aljanoub`
+                                : '/radio-bara3im-aljanoub'
+                            }
+                            className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyRadioLink('standalone', '/radio-bara3im-aljanoub')
+                            }
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
+                          >
+                            {copiedRadioKey === 'standalone' ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                <span className="text-emerald-700">تم النسخ</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>نسخ الرابط</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-medium text-slate-700">
+                          رابط قائمة الصوتيات المباشر لتشغيلها كراديو (M3U Stream):
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            readOnly
+                            dir="ltr"
+                            value={
+                              typeof window !== 'undefined'
+                                ? `${window.location.origin}/api/public/radio.m3u`
+                                : '/api/public/radio.m3u'
+                            }
+                            className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyRadioLink('m3u', '/api/public/radio.m3u')
+                            }
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0"
+                          >
+                            {copiedRadioKey === 'm3u' ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                <span className="text-emerald-700">تم النسخ</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>نسخ رابط الصوتيات</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1 md:col-span-2">
+                        <div className="text-[11px] font-medium text-slate-700">
+                          رابط تغذية الصوتيات بصيغة JSON أو وضع التضمين الخفيف (?embed=1):
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyRadioLink('json', '/api/public/radio')
+                            }
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            {copiedRadioKey === 'json' ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                            <span>نسخ رابط JSON للصوتيات (/api/public/radio)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyRadioLink('embed', '/radio-bara3im-aljanoub?embed=1')
+                            }
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            {copiedRadioKey === 'embed' ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                            <span>نسخ رابط التضمين الصافي (?embed=1)</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Station Identity & Live Broadcast URL */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        اسم المحطة الإذاعية
+                      </label>
+                      <input
+                        type="text"
+                        value={form.radio_station_name}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_station_name: e.target.value }))
+                        }
+                        className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        الوصف المختصر للإذاعة
+                      </label>
+                      <input
+                        type="text"
+                        value={form.radio_station_subtitle}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_station_subtitle: e.target.value }))
+                        }
+                        className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        نص الشريط الإخباري أسفل مشغل الراديو
+                      </label>
+                      <input
+                        type="text"
+                        value={form.radio_ticker_text}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_ticker_text: e.target.value }))
+                        }
+                        className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        رابط البث الإذاعي المباشر الحي (Zeno.fm / Icecast / MP3 Stream)
+                      </label>
+                      <input
+                        type="url"
+                        dir="ltr"
+                        value={form.radio_live_stream_url}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_live_stream_url: e.target.value }))
+                        }
+                        placeholder="https://stream.zeno.fm/..."
+                        className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm text-left"
+                      />
+                      <label className="inline-flex items-center gap-2 mt-2 text-xs font-medium text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={form.radio_live_active === '1'}
+                          onChange={() =>
+                            setForm((f) => ({
+                              ...f,
+                              radio_live_active: f.radio_live_active === '1' ? '0' : '1',
+                            }))
+                          }
+                          className="w-3.5 h-3.5 accent-rose-600 rounded"
+                        />
+                        <span>تفعيل شارة «البث المباشر نشط الآن 🔴» للزوار</span>
+                      </label>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        رابط فاصل إذاعي مخصص MP3/WAV (اختياري — وإلا يُستخدم الفاصل المدمج)
+                      </label>
+                      <input
+                        type="url"
+                        dir="ltr"
+                        value={form.radio_jingle_url}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_jingle_url: e.target.value }))
+                        }
+                        placeholder="https://.../jingle.mp3"
+                        className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm text-left"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Radio Visual Themes Picker */}
+                  <div className="space-y-3">
+                    <div className="text-sm font-bold text-slate-900">
+                      أشكال وثيمات مشغّل الراديو ({RADIO_THEME_OPTIONS.length})
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {RADIO_THEME_OPTIONS.map((opt) => {
+                        const selected = (form.radio_theme || 'studio-classic') === opt.id;
+                        const previewTheme = resolveRadioTheme(opt.id);
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setForm((f) => ({ ...f, radio_theme: opt.id }))}
+                            className={`text-right p-3.5 rounded-xl border transition-all cursor-pointer space-y-2 ${
+                              selected
+                                ? 'border-[#1E40AF] ring-2 ring-[#1E40AF]/20 bg-blue-50/40'
+                                : 'border-slate-200 bg-white hover:bg-slate-50'
+                            }`}
+                          >
+                            <div
+                              className={`h-9 rounded-lg px-3 flex items-center justify-between border ${previewTheme.barContainer} ${previewTheme.barBorder}`}
+                            >
+                              <span className="text-[11px] font-bold truncate">
+                                إذاعة براعم الجنوب
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <span
+                                  className="w-3 h-3 rounded-full border border-white/40"
+                                  style={{ backgroundColor: opt.swatch[0] }}
+                                />
+                                <span
+                                  className="w-3 h-3 rounded-full border border-white/40"
+                                  style={{ backgroundColor: opt.swatch[1] }}
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-xs font-bold text-slate-900">{opt.label}</div>
+                              <div className="text-[11px] text-slate-500 mt-0.5">
+                                {opt.description}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Radio Categories & Subcategories Selector */}
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-bold text-slate-900">
+                          تحديد المحاور الرئيسية والفرعية التي يعرضها الراديو
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          إذا تركت كل الخانات غير محددة، سيبث الراديو تلقائياً مقاطع «الإذاعة المدرسية» و«Club Media».
+                        </p>
+                      </div>
+                      {radioCategoryIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setRadioCategoryIds([])}
+                          className="text-xs text-rose-700 hover:underline cursor-pointer"
+                        >
+                          إعادة للاختيار التلقائي (الإذاعة + Club Media)
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {categories
+                        .filter((c) => c.parent_id === null)
+                        .map((mainCat) => {
+                          const subs = categories.filter((s) => s.parent_id === mainCat.id);
+                          const mainChecked = radioCategoryIds.includes(mainCat.id);
+                          return (
+                            <div
+                              key={mainCat.id}
+                              className="p-3 rounded-xl border border-slate-200 bg-white space-y-2"
+                            >
+                              <label className="flex items-center gap-2 text-xs font-bold text-slate-900 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={mainChecked}
+                                  onChange={() => toggleRadioCategoryId(mainCat.id)}
+                                  className="w-4 h-4 accent-[#1E40AF] rounded"
+                                />
+                                <span>{mainCat.name}</span>
+                              </label>
+                              {subs.length > 0 && (
+                                <div className="pr-6 space-y-1 border-r-2 border-slate-100">
+                                  {subs.map((sub) => (
+                                    <label
+                                      key={sub.id}
+                                      className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer"
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={mainChecked || radioCategoryIds.includes(sub.id)}
+                                        disabled={mainChecked}
+                                        onChange={() => toggleRadioCategoryId(sub.id)}
+                                        className="w-3.5 h-3.5 accent-[#1E40AF] rounded"
+                                      />
+                                      <span>{sub.name}</span>
+                                    </label>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+
+                  {/* Extra Broadcast Options */}
+                  <div className="space-y-3">
+                    <div className="text-sm font-bold text-slate-900">
+                      إضافات وخصائص البث الإذاعي
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center justify-between gap-2">
+                        <label className="flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={isSettingEnabled(form.radio_effects_enabled)}
+                            onChange={() => toggleFlag('radio_effects_enabled')}
+                            className="w-4 h-4 accent-[#1E40AF] rounded"
+                          />
+                          <span>تفعيل الفواصل والمؤثرات الإذاعية بين المقاطع</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => playRadioTransitionStinger()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                        >
+                          <Sparkles className="w-3 h-3 text-[#1E40AF]" />
+                          <span>تجربة الفاصل</span>
+                        </button>
+                      </div>
+
+                      <label className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isSettingEnabled(form.radio_shuffle_enabled)}
+                          onChange={() => toggleFlag('radio_shuffle_enabled')}
+                          className="w-4 h-4 accent-[#1E40AF] rounded"
+                        />
+                        <span>عرض وبث المقاطع الصوتية عشوائياً تلقائياً</span>
+                      </label>
+
+                      <label className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isSettingEnabled(form.radio_show_visualizer)}
+                          onChange={() => toggleFlag('radio_show_visualizer')}
+                          className="w-4 h-4 accent-[#1E40AF] rounded"
+                        />
+                        <span>إظهار مؤشر الموجات الصوتية المتحرك (Visualizer)</span>
+                      </label>
+
+                      <label className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isSettingEnabled(form.radio_include_video_as_audio)}
+                          onChange={() => toggleFlag('radio_include_video_as_audio')}
+                          className="w-4 h-4 accent-[#1E40AF] rounded"
+                        />
+                        <span>تشغيل الفيديوهات في المحاور المحددة على شكل صوت بالراديو</span>
+                      </label>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Gallery & Project Extra Images Display Modes */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                      <Images className="w-5 h-5 text-[#1E40AF]" />
+                      <span>إعدادات عرض الصور الإضافية للمعارض والمشاريع</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      اختر الشكل الذي تُعرض به الصور الإضافية داخل صفحات المشاريع ومعارض الصور ومختلف الإنتاجات، مع التحكم في نافذة التكبير.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {GALLERY_LAYOUT_OPTIONS.map((opt) => {
+                      const selected = (form.gallery_layout_mode || 'grid') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setForm((f) => ({ ...f, gallery_layout_mode: opt.id }))
+                          }
+                          className={`text-right p-4 rounded-xl border transition-all cursor-pointer space-y-1.5 ${
+                            selected
+                              ? 'border-[#1E40AF] bg-blue-50/50 ring-2 ring-[#1E40AF]/20'
+                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="text-xs sm:text-sm font-bold text-slate-900">
+                            {opt.label}
+                          </div>
+                          <p className="text-[11px] text-slate-500 leading-relaxed">
+                            {opt.description}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2.5 cursor-pointer text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={isSettingEnabled(form.gallery_click_zoom)}
+                        onChange={() => toggleFlag('gallery_click_zoom')}
+                        className="w-4 h-4 accent-[#1E40AF] rounded"
+                      />
+                      <span>تفعيل فتح أي صورة مكبرة في نافذة تفاعلية عند النقر عليها</span>
+                    </label>
+
+                    <label className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2.5 cursor-pointer text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={isSettingEnabled(form.gallery_show_captions)}
+                        onChange={() => toggleFlag('gallery_show_captions')}
+                        className="w-4 h-4 accent-[#1E40AF] rounded"
+                      />
+                      <span>إظهار ترقيم الصور وزر التكبير أسفل كل بطاقة صورة</span>
+                    </label>
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {/* TAB 4: About Platform, Supervisor & FAQ */}
             {activeTab === 'about' && (
               <div className="space-y-6">
                 <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">

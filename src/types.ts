@@ -150,6 +150,56 @@ export interface PlatformSettings {
   hero_extra_covers_json: string;
   ui_sound_preset: string;
   social_links_json: string;
+  // Floating & Standalone Dual-Mode Radio Station
+  radio_enabled: string;
+  radio_station_name: string;
+  radio_station_subtitle: string;
+  radio_ticker_text: string;
+  radio_theme: string;
+  radio_category_ids_json: string;
+  radio_live_stream_url: string;
+  radio_live_active: string;
+  radio_jingle_url: string;
+  radio_effects_enabled: string;
+  radio_shuffle_enabled: string;
+  radio_show_visualizer: string;
+  radio_include_video_as_audio: string;
+  radio_default_collapsed: string;
+  // Gallery & Project Extra Images Display Settings
+  gallery_layout_mode: string;
+  gallery_click_zoom: string;
+  gallery_show_captions: string;
+}
+
+export type RadioThemeId =
+  | 'studio-classic'
+  | 'emerald-educational'
+  | 'kids-bara3im'
+  | 'retro-wood'
+  | 'glass-modern';
+
+export type GalleryLayoutMode =
+  | 'grid'
+  | 'showcase'
+  | 'masonry'
+  | 'carousel'
+  | 'magazine';
+
+export interface RadioTrack {
+  key: string;
+  workId: number;
+  title: string;
+  studentName: string;
+  categoryName: string;
+  contentType: ContentType;
+  sourceMethod: SourceMethod;
+  originalUrl: string;
+  embedUrl: string;
+  streamUrl: string;
+  youtubeId: string | null;
+  gdriveFileId: string | null;
+  thumbnailUrl: string;
+  publishDate: string;
 }
 
 export type UiSoundPreset = 'classic' | 'soft' | 'chime' | 'playful' | 'crisp';
