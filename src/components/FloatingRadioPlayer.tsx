@@ -1,20 +1,18 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
-  ExternalLink,
-  ListMusic,
+  Disc3,
   Maximize2,
   Pause,
   Play,
   Radio,
-  Shuffle,
-  SkipBack,
-  SkipForward,
-  Sparkles,
+  Share2,
   Volume2,
   VolumeX,
   Wifi,
+  X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import { useRadio } from '../context/RadioContext.tsx';
@@ -28,10 +26,38 @@ function formatSecs(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-export function FloatingRadioPlayer() {
+async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export function FloatingRadioPlayer({
+  variant = 'floating',
+}: {
+  variant?: 'floating' | 'pinned';
+}) {
   const { settings, navigate } = useApp();
   const {
-    queue,
     currentTrack,
     nextTrack,
     mode,
@@ -50,25 +76,49 @@ export function FloatingRadioPlayer() {
     collapsed,
     setCollapsed,
     togglePlay,
-    playTrackAt,
     playNext,
-    playPrev,
     switchMode,
-    reshuffleQueue,
     toggleMute,
     setVolume,
-    triggerStinger,
   } = useRadio();
 
-  const [queueOpen, setQueueOpen] = useState(false);
+  const [shareDropdownOpen, setShareDropdownOpen] = useState(false);
+  const shareBoxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!shareDropdownOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (shareBoxRef.current && !shareBoxRef.current.contains(e.target as Node)) {
+        setShareDropdownOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShareDropdownOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [shareDropdownOpen]);
 
   const theme = resolveRadioTheme(settings.radio_theme);
   const showVisualizer = isSettingEnabled(settings.radio_show_visualizer);
   const stationName = settings.radio_station_name || 'إذاعة براعم الجنوب';
   const tickerText = (settings.radio_ticker_text || '').trim();
   const showMiniWave = showVisualizer && playing && !inJingleTransition;
+  const shareUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/radio-bara3im-aljanoub`
+      : '/radio-bara3im-aljanoub';
 
-  if (collapsed) {
+  const handleShareStation = async () => {
+    await copyTextSafe(shareUrl);
+    setShareDropdownOpen(true);
+  };
+
+  if (variant === 'floating' && collapsed) {
     return (
       <div className="fixed bottom-4 right-4 z-40" dir="rtl">
         <div
@@ -118,104 +168,46 @@ export function FloatingRadioPlayer() {
     );
   }
 
+  const wrapperClass =
+    variant === 'pinned'
+      ? 'mt-4 w-full relative z-30'
+      : 'fixed bottom-3 inset-x-0 z-40 px-3 sm:px-6 pointer-events-none';
+  const innerClass =
+    variant === 'pinned'
+      ? 'w-full relative'
+      : 'max-w-6xl mx-auto pointer-events-auto relative';
+
   return (
-    <div className="fixed bottom-3 inset-x-0 z-40 px-3 sm:px-6 pointer-events-none" dir="rtl">
-      <div className="max-w-6xl mx-auto pointer-events-auto relative">
-        {/* Expandable Queue / GDrive Drawer */}
-        {(queueOpen || gdriveFallbackUrl) && (
+    <div className={wrapperClass} dir="rtl">
+      <div className={innerClass}>
+        {gdriveFallbackUrl && (
           <div
-            className={`mb-2 rounded-2xl border p-4 shadow-2xl ${theme.barContainer} ${theme.barBorder}`}
+            className={`mb-2 rounded-2xl border p-3 shadow-xl ${theme.barContainer} ${theme.barBorder}`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-current/10">
-              <div className="flex items-center gap-2 text-xs font-bold">
-                <ListMusic className="w-4 h-4" />
-                <span>قائمة البث العشوائي ({queue.length} مقطع صوتي)</span>
-              </div>
-              <div className="flex items-center gap-2">
+            <div className="rounded-xl overflow-hidden border border-current/15 bg-white">
+              <div className="px-3 py-1.5 text-[11px] font-medium bg-slate-100 text-slate-700 flex items-center justify-between">
+                <span>مشغل Google Drive الصوتي البديل لهذا المقطع</span>
                 <button
                   type="button"
-                  onClick={reshuffleQueue}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] cursor-pointer ${theme.controlBtn}`}
+                  onClick={() => playNext(true)}
+                  className="text-[#1E40AF] hover:underline cursor-pointer"
                 >
-                  <Shuffle className="w-3 h-3" />
-                  <span>إعادة الخلط عشوائياً</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/radio-bara3im-aljanoub')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] cursor-pointer ${theme.pillActive}`}
-                >
-                  <ExternalLink className="w-3 h-3" />
-                  <span>صفحة الإذاعة المستقلة</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setQueueOpen(false)}
-                  aria-label="إغلاق القائمة"
-                  className={`p-1 rounded-lg cursor-pointer ${theme.controlBtn}`}
-                >
-                  <ChevronDown className="w-4 h-4" />
+                  تخطي للمقطع التالي
                 </button>
               </div>
-            </div>
-
-            {gdriveFallbackUrl && (
-              <div className="mb-3 rounded-xl overflow-hidden border border-current/15 bg-white">
-                <div className="px-3 py-1.5 text-[11px] font-medium bg-slate-100 text-slate-700 flex items-center justify-between">
-                  <span>مشغل Google Drive الصوتي البديل لهذا المقطع</span>
-                  <button
-                    type="button"
-                    onClick={() => playNext(true)}
-                    className="text-[#1E40AF] hover:underline cursor-pointer"
-                  >
-                    تخطي للمقطع التالي
-                  </button>
-                </div>
-                <iframe
-                  src={gdriveFallbackUrl}
-                  title={currentTrack?.title || 'مشغل صوت Drive'}
-                  className="w-full h-[88px] border-0"
-                  allow="autoplay"
-                />
-              </div>
-            )}
-
-            <div className="max-h-52 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-              {queue.map((track, idx) => {
-                const isCurrent = currentTrack?.key === track.key && mode === 'archive';
-                return (
-                  <button
-                    key={track.key}
-                    type="button"
-                    onClick={() => playTrackAt(track.key)}
-                    className={`flex items-center gap-2.5 p-2 rounded-xl text-right transition-colors cursor-pointer ${
-                      isCurrent ? theme.pillActive : theme.pillBg
-                    }`}
-                  >
-                    <span className="text-[10px] font-mono opacity-75 w-5 text-center shrink-0">
-                      {idx + 1}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold truncate">{track.title}</div>
-                      <div className="text-[10px] opacity-75 truncate">
-                        {track.categoryName} · {track.studentName}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-              {queue.length === 0 && (
-                <div className="col-span-full text-xs opacity-75 py-4 text-center">
-                  لا توجد مقاطع صوتية منشورة حالياً في المحاور المحددة.
-                </div>
-              )}
+              <iframe
+                src={gdriveFallbackUrl}
+                title={currentTrack?.title || 'مشغل صوت Drive'}
+                className="w-full h-[88px] border-0"
+                allow="autoplay"
+              />
             </div>
           </div>
         )}
 
-        {/* Main Persistent Bottom Radio Console */}
+        {/* Main Radio Console */}
         <div
-          className={`rounded-2xl border overflow-hidden ${theme.barContainer} ${theme.barBorder}`}
+          className={`rounded-2xl border overflow-visible ${theme.barContainer} ${theme.barBorder}`}
         >
           <div className="px-3.5 sm:px-5 py-2.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
             {/* Station Badge & Visualizer */}
@@ -244,8 +236,8 @@ export function FloatingRadioPlayer() {
                         mode === 'archive' ? theme.pillActive : 'opacity-75 hover:opacity-100'
                       }`}
                     >
-                      <Shuffle className="w-2.5 h-2.5" />
-                      <span>أرشيف عشوائي</span>
+                      <Disc3 className="w-2.5 h-2.5" />
+                      <span>بث الإذاعة</span>
                     </button>
                     <button
                       type="button"
@@ -286,7 +278,7 @@ export function FloatingRadioPlayer() {
                     hasLiveStream ? (
                       'الاستماع إلى قناة البث الإذاعي المباشر الحي'
                     ) : (
-                      'البث المباشر غير مربوط حالياً — يمكنك الاستماع لبث الأرشيف العشوائي'
+                      'البث المباشر غير مربوط حالياً — يمكنك الاستماع لبث الإذاعة المسجل'
                     )
                   ) : loading ? (
                     'جاري تحضير مقاطع الإذاعة المدرسية والنادي الإعلامي...'
@@ -304,19 +296,6 @@ export function FloatingRadioPlayer() {
 
             {/* Playback & Controls */}
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              {mode === 'archive' && (
-                <button
-                  type="button"
-                  onClick={playPrev}
-                  disabled={queue.length <= 1}
-                  title="المقطع السابق"
-                  aria-label="المقطع السابق"
-                  className={`p-2 rounded-xl transition-colors cursor-pointer disabled:opacity-40 ${theme.controlBtn}`}
-                >
-                  <SkipForward className="w-4 h-4" />
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={togglePlay}
@@ -326,29 +305,6 @@ export function FloatingRadioPlayer() {
               >
                 {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                 <span>{playing ? 'إيقاف' : 'استماع'}</span>
-              </button>
-
-              {mode === 'archive' && (
-                <button
-                  type="button"
-                  onClick={() => playNext(true)}
-                  disabled={queue.length <= 1}
-                  title="مقطع عشوائي تالٍ"
-                  aria-label="مقطع عشوائي تالٍ"
-                  className={`p-2 rounded-xl transition-colors cursor-pointer disabled:opacity-40 ${theme.controlBtn}`}
-                >
-                  <SkipBack className="w-4 h-4" />
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={triggerStinger}
-                title="تشغيل فاصل إذاعي"
-                aria-label="تشغيل فاصل إذاعي"
-                className={`hidden sm:inline-flex p-2 rounded-xl transition-colors cursor-pointer ${theme.controlBtn}`}
-              >
-                <Sparkles className="w-4 h-4" />
               </button>
 
               {mode === 'archive' && duration > 0 && (
@@ -383,15 +339,53 @@ export function FloatingRadioPlayer() {
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={() => setQueueOpen((q) => !q)}
-                title="قائمة المقاطع"
-                aria-label="عرض قائمة مقاطع الإذاعة"
-                className={`p-2 rounded-xl cursor-pointer ${theme.controlBtn}`}
-              >
-                <ListMusic className="w-4 h-4" />
-              </button>
+              {/* Share Radio URL with Copy Confirmation Dropdown */}
+              <div className="relative" ref={shareBoxRef}>
+                <button
+                  type="button"
+                  onClick={handleShareStation}
+                  title="مشاركة رابط الإذاعة"
+                  aria-label="مشاركة رابط الإذاعة"
+                  className={`p-2 rounded-xl cursor-pointer ${theme.controlBtn}`}
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
+
+                {shareDropdownOpen && (
+                  <div
+                    role="status"
+                    className={`absolute left-0 ${
+                      variant === 'pinned' ? 'top-full mt-2' : 'bottom-full mb-2'
+                    } w-72 rounded-xl border border-slate-200 bg-white text-slate-900 shadow-2xl p-3.5 space-y-2 z-50 text-right`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 text-emerald-700 font-bold text-xs">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span>تم نسخ رابط الإذاعة بنجاح</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShareDropdownOpen(false)}
+                        aria-label="إغلاق نافذة التأكيد"
+                        className="p-0.5 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                      يمكنك الآن لصق رابط إذاعة براعم الجنوب ومشاركته مع الزوار والتلاميذ.
+                    </p>
+                    <input
+                      type="text"
+                      readOnly
+                      dir="ltr"
+                      value={shareUrl}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px] text-slate-700 text-left"
+                    />
+                  </div>
+                )}
+              </div>
 
               <button
                 type="button"
@@ -403,22 +397,24 @@ export function FloatingRadioPlayer() {
                 <Maximize2 className="w-4 h-4" />
               </button>
 
-              <button
-                type="button"
-                onClick={() => setCollapsed(true)}
-                title="تصغير المشغل"
-                aria-label="تصغير مشغل الراديو"
-                className={`p-2 rounded-xl cursor-pointer ${theme.controlBtn}`}
-              >
-                <ChevronDown className="w-4 h-4" />
-              </button>
+              {variant === 'floating' && (
+                <button
+                  type="button"
+                  onClick={() => setCollapsed(true)}
+                  title="تصغير المشغل"
+                  aria-label="تصغير مشغل الراديو"
+                  className={`p-2 rounded-xl cursor-pointer ${theme.controlBtn}`}
+                >
+                  <ChevronDown className="w-4 h-4" />
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Bottom Station Ticker & Next Track Strip */}
+          {/* Bottom Station Ticker Strip */}
           {(tickerText || (mode === 'archive' && nextTrack)) && (
             <div
-              className={`px-4 py-1 text-[11px] flex items-center justify-between gap-4 ${theme.tickerBg}`}
+              className={`px-4 py-1 text-[11px] flex items-center justify-between gap-4 rounded-b-2xl ${theme.tickerBg}`}
             >
               <div className="truncate flex-1">
                 {tickerText || 'إذاعة براعم الجنوب التربوية — بث متواصل'}

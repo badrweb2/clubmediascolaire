@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Save,
   Shield,
+  Shuffle,
   Sliders,
   Sparkles,
   Trash2,
@@ -49,6 +50,7 @@ import {
   isSettingEnabled,
   parseCustomNavItems,
   parseFaqJson,
+  parseHeroExtraButtonsJson,
   parseHeroExtraCoversJson,
   parseHiddenNavKeys,
   parseRadioCategoryIdsJson,
@@ -207,6 +209,13 @@ export function AdminSettingsPage() {
   const [newNavType, setNewNavType] = useState<'category' | 'route' | 'url'>('category');
   const [newNavTarget, setNewNavTarget] = useState('');
 
+  // Hero extra buttons builder & secondary custom target
+  const [heroExtraButtons, setHeroExtraButtons] = useState<CustomNavItem[]>([]);
+  const [newHeroBtnLabel, setNewHeroBtnLabel] = useState('');
+  const [newHeroBtnType, setNewHeroBtnType] = useState<'category' | 'route' | 'url'>('route');
+  const [newHeroBtnTarget, setNewHeroBtnTarget] = useState('/innovations');
+  const [customSecondaryTargetMode, setCustomSecondaryTargetMode] = useState(false);
+
   // Self password change state
   const [currentPassword, setCurrentPassword] = useState('');
   const [newUsername, setNewUsername] = useState('');
@@ -251,6 +260,7 @@ export function AdminSettingsPage() {
         setCustomNavItems(parseCustomNavItems(res.settings.custom_nav_items_json));
         setHiddenNavKeys(parseHiddenNavKeys(res.settings.hidden_nav_keys_json));
         setHeroExtraCovers(parseHeroExtraCoversJson(res.settings.hero_extra_covers_json));
+        setHeroExtraButtons(parseHeroExtraButtonsJson(res.settings.hero_extra_buttons_json));
         setSocialLinks(parseSocialLinksJson(res.settings.social_links_json));
         setRadioCategoryIds(parseRadioCategoryIdsJson(res.settings.radio_category_ids_json));
       })
@@ -322,6 +332,7 @@ export function AdminSettingsPage() {
         ...merged,
         hero_cover_url: normalizeImageUrl(merged.hero_cover_url),
         logo_url: normalizeImageUrl(merged.logo_url),
+        radio_logo_url: normalizeImageUrl(merged.radio_logo_url),
         bg_site: normalizeBackgroundValue(merged.bg_site),
         bg_home: normalizeBackgroundValue(merged.bg_home),
         bg_pages: normalizeBackgroundValue(merged.bg_pages),
@@ -331,6 +342,7 @@ export function AdminSettingsPage() {
         hidden_nav_keys_json: JSON.stringify(hiddenNavKeys),
         custom_nav_items_json: JSON.stringify(customNavItems),
         hero_extra_covers_json: JSON.stringify(cleanedHeroExtras),
+        hero_extra_buttons_json: JSON.stringify(heroExtraButtons),
         ui_sound_preset: merged.ui_sound_preset || 'classic',
         social_links_json: JSON.stringify(cleanedSocialLinks),
         radio_category_ids_json: JSON.stringify(radioCategoryIds),
@@ -345,6 +357,7 @@ export function AdminSettingsPage() {
       setCustomNavItems(parseCustomNavItems(res.settings.custom_nav_items_json));
       setHiddenNavKeys(parseHiddenNavKeys(res.settings.hidden_nav_keys_json));
       setHeroExtraCovers(parseHeroExtraCoversJson(res.settings.hero_extra_covers_json));
+      setHeroExtraButtons(parseHeroExtraButtonsJson(res.settings.hero_extra_buttons_json));
       setSocialLinks(parseSocialLinksJson(res.settings.social_links_json));
       setRadioCategoryIds(parseRadioCategoryIdsJson(res.settings.radio_category_ids_json));
       setUiSoundPreset(res.settings.ui_sound_preset);
@@ -431,6 +444,50 @@ export function AdminSettingsPage() {
     const target = idx + delta;
     if (target < 0 || target >= customNavItems.length) return;
     setCustomNavItems((prev) => {
+      const next = [...prev];
+      const temp = next[idx];
+      next[idx] = next[target];
+      next[target] = temp;
+      return next;
+    });
+  };
+
+  const handleAddHeroExtraButton = () => {
+    const label = newHeroBtnLabel.trim();
+    const target = newHeroBtnTarget.trim();
+    if (!label || !target) {
+      setFeedback({ type: 'error', text: 'يرجى إدخال اسم الزر والوجهة قبل إضافته.' });
+      return;
+    }
+    if (newHeroBtnType === 'url' && !isSafeUrl(target)) {
+      setFeedback({ type: 'error', text: 'يرجى إدخال رابط خارجي صالح يبدأ بـ https:// أو http://.' });
+      return;
+    }
+    if (newHeroBtnType === 'route' && !target.startsWith('/')) {
+      setFeedback({ type: 'error', text: 'المسار الداخلي يجب أن يبدأ بـ /.' });
+      return;
+    }
+
+    const nextBtn: CustomNavItem = {
+      id: `hero-btn-${Date.now()}`,
+      label,
+      target_type: newHeroBtnType,
+      target_value: target,
+      enabled: true,
+    };
+    setHeroExtraButtons((prev) => [...prev, nextBtn]);
+    setNewHeroBtnLabel('');
+    if (newHeroBtnType === 'url') setNewHeroBtnTarget('');
+    setFeedback({
+      type: 'success',
+      text: `تمت إضافة الزر «${label}» لأزرار الواجهة الرئيسية. اضغط «حفظ جميع الإعدادات» لاعتماده.`,
+    });
+  };
+
+  const moveHeroExtraButton = (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= heroExtraButtons.length) return;
+    setHeroExtraButtons((prev) => {
       const next = [...prev];
       const temp = next[idx];
       next[idx] = next[target];
@@ -679,7 +736,7 @@ export function AdminSettingsPage() {
   }> = [
     { id: 'identity', label: 'الهوية والخلفيات والثيمات', icon: Palette, visible: canManageSettings },
     { id: 'sections', label: 'القائمة والأقسام وإعدادات أخرى', icon: LayoutTemplate, visible: canManageSettings },
-    { id: 'radio', label: 'الراديو المباشر وعرض الصور', icon: Radio, visible: canManageSettings },
+    { id: 'radio', label: 'لوحة تحكم الراديو المباشر', icon: Radio, visible: canManageSettings },
     { id: 'about', label: 'حول المنصة والإشراف والأسئلة', icon: Info, visible: canManageSettings },
     {
       id: 'security',
@@ -1095,10 +1152,10 @@ export function AdminSettingsPage() {
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-4 pt-2 border-t border-slate-100">
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                        نص زر الدعوة الأول بالواجهة
+                        نص زر الدعوة الأول بالواجهة (يتجه إلى جميع الإنتاجات)
                       </label>
                       <input
                         type="text"
@@ -1109,18 +1166,333 @@ export function AdminSettingsPage() {
                         className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm"
                       />
                     </div>
-                    <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                        نص زر الدعوة الثاني بالواجهة
-                      </label>
-                      <input
-                        type="text"
-                        value={form.hero_secondary_btn_text}
-                        onChange={(e) =>
-                          setForm((f) => ({ ...f, hero_secondary_btn_text: e.target.value }))
-                        }
-                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm"
-                      />
+
+                    {/* Customizable Secondary Hero CTA Button */}
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-semibold text-slate-900">
+                            زر الدعوة الثاني بالواجهة (بجانب «{form.hero_primary_btn_text || 'تصفح جميع الإنتاجات'}»)
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            يمكنك تغيير نصه أو استبدال وجهته بأي قسم أو تصنيف أو رابط خارجي، أو إخفاؤه.
+                          </p>
+                        </div>
+                        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={isSettingEnabled(form.hero_secondary_btn_enabled)}
+                            onChange={(e) =>
+                              setForm((f) => ({
+                                ...f,
+                                hero_secondary_btn_enabled: e.target.checked ? '1' : '0',
+                              }))
+                            }
+                            className="w-4 h-4 accent-[#1E40AF]"
+                          />
+                          <span>إظهار الزر</span>
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            نص الزر الثاني
+                          </label>
+                          <input
+                            type="text"
+                            value={form.hero_secondary_btn_text}
+                            onChange={(e) =>
+                              setForm((f) => ({ ...f, hero_secondary_btn_text: e.target.value }))
+                            }
+                            placeholder="المشاريع والابتكارات"
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            وجهة الزر (قسم، تصنيف أو رابط مخصص)
+                          </label>
+                          <select
+                            value={
+                              !customSecondaryTargetMode &&
+                              (INTERNAL_ROUTE_OPTIONS.some(
+                                (r) => r.value === (form.hero_secondary_btn_target || '/projects')
+                              ) ||
+                                categories.some(
+                                  (c) =>
+                                    `/works?categoryId=${c.id}` ===
+                                    (form.hero_secondary_btn_target || '/projects')
+                                ))
+                                ? form.hero_secondary_btn_target || '/projects'
+                                : '__custom__'
+                            }
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === '__custom__') {
+                                setCustomSecondaryTargetMode(true);
+                              } else {
+                                setCustomSecondaryTargetMode(false);
+                                setForm((f) => ({ ...f, hero_secondary_btn_target: val }));
+                              }
+                            }}
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                          >
+                            <optgroup label="صفحات وأقسام المنصة">
+                              {INTERNAL_ROUTE_OPTIONS.map((r) => (
+                                <option key={r.value} value={r.value}>
+                                  {r.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                            {categories.length > 0 && (
+                              <optgroup label="التصنيفات والمحاور">
+                                {categories.map((c) => (
+                                  <option key={c.id} value={`/works?categoryId=${c.id}`}>
+                                    {c.parent_id ? `↳ ${c.name}` : c.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            <option value="__custom__">مسار أو رابط خارجي مخصص...</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {(customSecondaryTargetMode ||
+                        (!INTERNAL_ROUTE_OPTIONS.some(
+                          (r) => r.value === (form.hero_secondary_btn_target || '/projects')
+                        ) &&
+                          !categories.some(
+                            (c) =>
+                              `/works?categoryId=${c.id}` ===
+                              (form.hero_secondary_btn_target || '/projects')
+                          ))) && (
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            المسار الداخلي (/...) أو الرابط الخارجي (https://...)
+                          </label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={form.hero_secondary_btn_target}
+                            onChange={(e) =>
+                              setForm((f) => ({ ...f, hero_secondary_btn_target: e.target.value }))
+                            }
+                            placeholder="/projects أو https://..."
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm text-left"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Random Discovery Button Option */}
+                    <div className="p-4 rounded-xl border border-slate-200 bg-amber-50/40 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Shuffle className="w-4 h-4 text-[#1E40AF]" />
+                          <div>
+                            <div className="text-sm font-semibold text-slate-900">
+                              زر «إنتاج عشوائي» بالواجهة الرئيسية
+                            </div>
+                            <p className="text-[11px] text-slate-500">
+                              عند تفعيله يظهر زر قرب أزرار الرئيسية يفتح للزائر عملاً أو مشروعاً مختاراً عشوائياً.
+                            </p>
+                          </div>
+                        </div>
+                        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={form.hero_random_btn_enabled === '1'}
+                            onChange={(e) =>
+                              setForm((f) => ({
+                                ...f,
+                                hero_random_btn_enabled: e.target.checked ? '1' : '0',
+                              }))
+                            }
+                            className="w-4 h-4 accent-[#1E40AF]"
+                          />
+                          <span>إظهار الزر العشوائي</span>
+                        </label>
+                      </div>
+
+                      {form.hero_random_btn_enabled === '1' && (
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            نص الزر العشوائي
+                          </label>
+                          <input
+                            type="text"
+                            value={form.hero_random_btn_text}
+                            onChange={(e) =>
+                              setForm((f) => ({ ...f, hero_random_btn_text: e.target.value }))
+                            }
+                            placeholder="إنتاج عشوائي"
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Extra Hero CTA Buttons Builder */}
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+                      <div>
+                        <div className="text-sm font-semibold text-slate-900">
+                          أزرار إضافية أخرى بالواجهة الرئيسية (اختياري)
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          أضف أزراراً إضافية قرب «تصفح جميع الإنتاجات» لتوجيه الزوار مباشرة نحو أي ركن أو رابط.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                        <input
+                          type="text"
+                          value={newHeroBtnLabel}
+                          onChange={(e) => setNewHeroBtnLabel(e.target.value)}
+                          placeholder="اسم الزر (مثال: إذاعة المدرسة)"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                        />
+                        <select
+                          value={newHeroBtnType}
+                          onChange={(e) => {
+                            const nextType = e.target.value as 'category' | 'route' | 'url';
+                            setNewHeroBtnType(nextType);
+                            if (nextType === 'category') {
+                              setNewHeroBtnTarget(categories[0] ? String(categories[0].id) : '');
+                            } else if (nextType === 'route') {
+                              setNewHeroBtnTarget('/innovations');
+                            } else {
+                              setNewHeroBtnTarget('');
+                            }
+                          }}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                        >
+                          <option value="route">صفحة داخلية بالمنصة</option>
+                          <option value="category">تصنيف رئيسي أو فرعي</option>
+                          <option value="url">رابط خارجي</option>
+                        </select>
+                        {newHeroBtnType === 'category' ? (
+                          <select
+                            value={newHeroBtnTarget}
+                            onChange={(e) => setNewHeroBtnTarget(e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                          >
+                            {categories.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.parent_id ? `↳ ${c.name}` : c.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : newHeroBtnType === 'route' ? (
+                          <select
+                            value={newHeroBtnTarget}
+                            onChange={(e) => setNewHeroBtnTarget(e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                          >
+                            {INTERNAL_ROUTE_OPTIONS.map((r) => (
+                              <option key={r.value} value={r.value}>
+                                {r.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={newHeroBtnTarget}
+                            onChange={(e) => setNewHeroBtnTarget(e.target.value)}
+                            placeholder="https://..."
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm text-left"
+                          />
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleAddHeroExtraButton}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1E40AF] text-white text-xs font-medium hover:bg-[#1E3A8A] cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>إضافة زر للواجهة الرئيسية</span>
+                      </button>
+
+                      {heroExtraButtons.length > 0 && (
+                        <div className="space-y-2 pt-1">
+                          {heroExtraButtons.map((btn, idx) => (
+                            <div
+                              key={btn.id}
+                              className="p-2.5 rounded-lg border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={btn.enabled}
+                                  onChange={() =>
+                                    setHeroExtraButtons((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx ? { ...item, enabled: !item.enabled } : item
+                                      )
+                                    )
+                                  }
+                                  className="w-4 h-4 accent-[#1E40AF] cursor-pointer"
+                                />
+                                <span className="text-xs font-semibold text-slate-900">
+                                  {btn.label}
+                                </span>
+                                <span className="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                                  {btn.target_type === 'category'
+                                    ? categories.find((c) => String(c.id) === btn.target_value)
+                                        ?.name || btn.target_value
+                                    : btn.target_type === 'url'
+                                      ? btn.target_value
+                                      : INTERNAL_ROUTE_OPTIONS.find(
+                                          (r) => r.value === btn.target_value
+                                        )?.label || btn.target_value}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => moveHeroExtraButton(idx, -1)}
+                                  className="p-1 rounded border border-slate-200 text-slate-600 disabled:opacity-30 cursor-pointer"
+                                  aria-label="تحريك للأعلى"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === heroExtraButtons.length - 1}
+                                  onClick={() => moveHeroExtraButton(idx, 1)}
+                                  className="p-1 rounded border border-slate-200 text-slate-600 disabled:opacity-30 cursor-pointer"
+                                  aria-label="تحريك للأسفل"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                                <ConfirmDeleteDropdown
+                                  message={`هل تريد حذف زر «${btn.label}» من الواجهة؟`}
+                                  onConfirm={() =>
+                                    setHeroExtraButtons((prev) =>
+                                      prev.filter((_, i) => i !== idx)
+                                    )
+                                  }
+                                  renderTrigger={({ onClick }) => (
+                                    <button
+                                      type="button"
+                                      onClick={onClick}
+                                      className="p-1 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                      aria-label="حذف الزر"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -2220,6 +2592,68 @@ export function AdminSettingsPage() {
                     )}
                   </div>
                 </section>
+
+                {/* Gallery & Project Extra Images Display Modes */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                      <Images className="w-5 h-5 text-[#1E40AF]" />
+                      <span>إعدادات عرض الصور الإضافية للمعارض والمشاريع</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      اختر الشكل الذي تُعرض به الصور الإضافية والصور المرفقة داخل صفحات المعارض والمشاريع ومختلف الإنتاجات (سواء المباشرة أو من Google Drive)، مع التحكم في نافذة التكبير.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {GALLERY_LAYOUT_OPTIONS.map((opt) => {
+                      const selected = (form.gallery_layout_mode || 'grid') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setForm((f) => ({ ...f, gallery_layout_mode: opt.id }))
+                          }
+                          className={`text-right p-4 rounded-xl border transition-all cursor-pointer space-y-1.5 ${
+                            selected
+                              ? 'border-[#1E40AF] bg-blue-50/50 ring-2 ring-[#1E40AF]/20'
+                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="text-xs sm:text-sm font-bold text-slate-900">
+                            {opt.label}
+                          </div>
+                          <p className="text-[11px] text-slate-500 leading-relaxed">
+                            {opt.description}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2.5 cursor-pointer text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={isSettingEnabled(form.gallery_click_zoom)}
+                        onChange={() => toggleFlag('gallery_click_zoom')}
+                        className="w-4 h-4 accent-[#1E40AF] rounded"
+                      />
+                      <span>تفعيل فتح أي صورة مكبرة في نافذة تفاعلية عند النقر عليها</span>
+                    </label>
+
+                    <label className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2.5 cursor-pointer text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={isSettingEnabled(form.gallery_show_captions)}
+                        onChange={() => toggleFlag('gallery_show_captions')}
+                        className="w-4 h-4 accent-[#1E40AF] rounded"
+                      />
+                      <span>إظهار ترقيم الصور وزر التكبير أسفل كل بطاقة صورة</span>
+                    </label>
+                  </div>
+                </section>
               </div>
             )}
 
@@ -2248,19 +2682,35 @@ export function AdminSettingsPage() {
                     </button>
                   </div>
 
-                  {/* Enable / Collapse Toggles */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2.5 cursor-pointer text-sm font-medium text-slate-800">
+                  {/* Enable / Collapse / Pin Toggles */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <label className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2.5 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
                       <input
                         type="checkbox"
                         checked={isSettingEnabled(form.radio_enabled)}
                         onChange={() => toggleFlag('radio_enabled')}
-                        className="w-4 h-4 accent-[#1E40AF] rounded"
+                        className="w-4 h-4 accent-[#1E40AF] rounded shrink-0"
                       />
-                      <span>إظهار مشغّل الراديو العائم المستمر أسفل المنصة للزوار</span>
+                      <span>إظهار مشغّل الراديو المستمر للزوار</span>
                     </label>
 
-                    <label className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2.5 cursor-pointer text-sm font-medium text-slate-800">
+                    <label className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2.5 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.radio_pinned_below_announcement === '1'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            radio_pinned_below_announcement:
+                              f.radio_pinned_below_announcement === '1' ? '0' : '1',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF] rounded shrink-0"
+                      />
+                      <span>تثبيت شريط الراديو أسفل شريط «إعلان هام» في الصفحة الرئيسية</span>
+                    </label>
+
+                    <label className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2.5 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
                       <input
                         type="checkbox"
                         checked={form.radio_default_collapsed === '1'}
@@ -2271,7 +2721,7 @@ export function AdminSettingsPage() {
                               f.radio_default_collapsed === '1' ? '0' : '1',
                           }))
                         }
-                        className="w-4 h-4 accent-[#1E40AF] rounded"
+                        className="w-4 h-4 accent-[#1E40AF] rounded shrink-0"
                       />
                       <span>بدء تشغيل المشغّل العائم في الوضع المصغّر عند دخول الزائر</span>
                     </label>
@@ -2429,6 +2879,39 @@ export function AdminSettingsPage() {
                     </div>
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-medium text-slate-700 mb-1">
+                        رابط شعار الإذاعة (يظهر في الصفحة المستقلة للإذاعة)
+                      </label>
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={form.radio_logo_url}
+                          onChange={(e) =>
+                            setForm((f) => ({
+                              ...f,
+                              radio_logo_url: normalizeImageUrl(e.target.value),
+                            }))
+                          }
+                          placeholder="https://... أو رابط صورة Google Drive للشعار"
+                          className="flex-1 px-3.5 py-2 rounded-lg border border-slate-300 text-sm text-left"
+                        />
+                        {isSafeUrl(normalizeImageUrl(form.radio_logo_url)) && (
+                          <div className="w-12 h-12 rounded-xl border border-slate-200 bg-slate-50 overflow-hidden shrink-0 flex items-center justify-center">
+                            <img
+                              src={normalizeImageUrl(form.radio_logo_url)}
+                              alt="معاينة شعار الإذاعة"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-contain p-0.5"
+                            />
+                          </div>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        اتركه فارغاً لاستخدام أيقونة المذياع الافتراضية، أو الصق رابط صورة مباشرة أو رابط مشاركة Google Drive.
+                      </p>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
                         نص الشريط الإخباري أسفل مشغل الراديو
                       </label>
                       <input
@@ -2440,7 +2923,7 @@ export function AdminSettingsPage() {
                         className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm"
                       />
                     </div>
-                    <div>
+                    <div className="sm:col-span-2">
                       <label className="block text-xs font-medium text-slate-700 mb-1">
                         رابط البث الإذاعي المباشر الحي (Zeno.fm / Icecast / MP3 Stream)
                       </label>
@@ -2469,20 +2952,43 @@ export function AdminSettingsPage() {
                         <span>تفعيل شارة «البث المباشر نشط الآن 🔴» للزوار</span>
                       </label>
                     </div>
+
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">
-                        رابط فاصل إذاعي مخصص MP3/WAV (اختياري — وإلا يُستخدم الفاصل المدمج)
+                        رابط مجلد أو ملفات Google Drive لصوتيات الإذاعة (تُشغَّل عشوائياً)
                       </label>
-                      <input
-                        type="url"
+                      <textarea
+                        rows={3}
+                        dir="ltr"
+                        value={form.radio_gdrive_audio_url}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_gdrive_audio_url: e.target.value }))
+                        }
+                        placeholder={'https://drive.google.com/drive/folders/...\nأو روابط ملفات صوتية (رابط في كل سطر)'}
+                        className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-xs text-left leading-relaxed"
+                      />
+                      <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                        انسخ رابط مجلد Google Drive عام (Anyone with the link) يحتوي على صوتيات الإذاعة؛ سيتم تشغيل ملف عشوائي منها ثم فاصل إعلاني بالتناوب.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        رابط فاصل إذاعي / فواصل إعلانية (MP3/WAV أو مجلد Google Drive — عشوائي بين المقاطع)
+                      </label>
+                      <textarea
+                        rows={3}
                         dir="ltr"
                         value={form.radio_jingle_url}
                         onChange={(e) =>
                           setForm((f) => ({ ...f, radio_jingle_url: e.target.value }))
                         }
-                        placeholder="https://.../jingle.mp3"
-                        className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm text-left"
+                        placeholder={'https://drive.google.com/drive/folders/...\nأو رابط ملف MP3/WAV (رابط في كل سطر)'}
+                        className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-xs text-left leading-relaxed"
                       />
+                      <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                        يدعم رابط مجلد Google Drive عام أو عدة روابط (سطر لكل رابط). تُشغَّل الفواصل الإعلانية عشوائياً بين كل مقطع إذاعي وآخر.
+                      </p>
                     </div>
                   </div>
 
@@ -2661,67 +3167,6 @@ export function AdminSettingsPage() {
                   </div>
                 </section>
 
-                {/* Gallery & Project Extra Images Display Modes */}
-                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-                  <div>
-                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
-                      <Images className="w-5 h-5 text-[#1E40AF]" />
-                      <span>إعدادات عرض الصور الإضافية للمعارض والمشاريع</span>
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-1">
-                      اختر الشكل الذي تُعرض به الصور الإضافية داخل صفحات المشاريع ومعارض الصور ومختلف الإنتاجات، مع التحكم في نافذة التكبير.
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    {GALLERY_LAYOUT_OPTIONS.map((opt) => {
-                      const selected = (form.gallery_layout_mode || 'grid') === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() =>
-                            setForm((f) => ({ ...f, gallery_layout_mode: opt.id }))
-                          }
-                          className={`text-right p-4 rounded-xl border transition-all cursor-pointer space-y-1.5 ${
-                            selected
-                              ? 'border-[#1E40AF] bg-blue-50/50 ring-2 ring-[#1E40AF]/20'
-                              : 'border-slate-200 bg-white hover:bg-slate-50'
-                          }`}
-                        >
-                          <div className="text-xs sm:text-sm font-bold text-slate-900">
-                            {opt.label}
-                          </div>
-                          <p className="text-[11px] text-slate-500 leading-relaxed">
-                            {opt.description}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2.5 cursor-pointer text-sm font-medium text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={isSettingEnabled(form.gallery_click_zoom)}
-                        onChange={() => toggleFlag('gallery_click_zoom')}
-                        className="w-4 h-4 accent-[#1E40AF] rounded"
-                      />
-                      <span>تفعيل فتح أي صورة مكبرة في نافذة تفاعلية عند النقر عليها</span>
-                    </label>
-
-                    <label className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2.5 cursor-pointer text-sm font-medium text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={isSettingEnabled(form.gallery_show_captions)}
-                        onChange={() => toggleFlag('gallery_show_captions')}
-                        className="w-4 h-4 accent-[#1E40AF] rounded"
-                      />
-                      <span>إظهار ترقيم الصور وزر التكبير أسفل كل بطاقة صورة</span>
-                    </label>
-                  </div>
-                </section>
               </div>
             )}
 

@@ -1,6 +1,8 @@
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { createServer as createViteServer } from 'vite';
 import {
   db,
@@ -30,6 +32,7 @@ import {
 } from './server/security.ts';
 import type { AdminRequest } from './server/security.ts';
 import { isSafeUrl, normalizeImageUrl, parseMediaUrlClient } from './src/lib/mediaUtils.ts';
+import { isValidMultiUrlInput } from './src/lib/gdriveFolder.ts';
 import {
   ALL_ADMIN_PERMISSIONS,
   SETTING_KEYS,
@@ -43,6 +46,9 @@ import {
 import {
   buildRadioM3uPlaylist,
   extractRadioTracksFromWorks,
+  mergeRadioTracks,
+  resolveRadioExternalTracks,
+  resolveRadioJingles,
   selectRadioCategoryIds,
 } from './src/lib/radioFeed.ts';
 import { isSafeBackgroundValue, normalizeBackgroundValue } from './src/lib/themePresets.ts';
@@ -256,7 +262,7 @@ app.get('/api/public/bootstrap', (_req, res) => {
   });
 });
 
-function loadPublicRadioPayload() {
+async function loadPublicRadioPayload() {
   const settings = getSettings();
   const categories = getCategoriesWithCounts(true);
   const radioCatIds = selectRadioCategoryIds(categories, settings.radio_category_ids_json);
@@ -278,38 +284,115 @@ function loadPublicRadioPayload() {
     );
   }
 
-  const tracks = extractRadioTracksFromWorks(works, includeVideo);
-  return { settings, tracks };
+  const workTracks = extractRadioTracksFromWorks(works, includeVideo);
+  const [externalTracks, jingles] = await Promise.all([
+    resolveRadioExternalTracks(settings.radio_gdrive_audio_url, settings.radio_station_name),
+    resolveRadioJingles(settings.radio_jingle_url),
+  ]);
+  const tracks = mergeRadioTracks(externalTracks, workTracks);
+  return { settings, tracks, jingles };
 }
 
-app.get('/api/public/radio', (_req, res) => {
-  const { settings, tracks } = loadPublicRadioPayload();
+app.get('/api/public/radio', async (_req, res) => {
+  const { settings, tracks, jingles } = await loadPublicRadioPayload();
   res.json({
     station: {
       name: settings.radio_station_name,
       subtitle: settings.radio_station_subtitle,
       ticker: settings.radio_ticker_text,
       theme: settings.radio_theme,
+      logo_url: settings.radio_logo_url,
       live_stream_url: settings.radio_live_stream_url,
       live_active: isSettingEnabled(settings.radio_live_active),
       jingle_url: settings.radio_jingle_url,
+      gdrive_audio_url: settings.radio_gdrive_audio_url,
+      pinned_below_announcement: settings.radio_pinned_below_announcement === '1',
       effects_enabled: isSettingEnabled(settings.radio_effects_enabled),
       shuffle_enabled: isSettingEnabled(settings.radio_shuffle_enabled),
       show_visualizer: isSettingEnabled(settings.radio_show_visualizer),
       include_video_as_audio: isSettingEnabled(settings.radio_include_video_as_audio),
     },
     tracks,
+    jingles,
     total: tracks.length,
   });
 });
 
-app.get('/api/public/radio.m3u', (req, res) => {
-  const { settings, tracks } = loadPublicRadioPayload();
+app.get('/api/public/radio.m3u', async (req, res) => {
+  const { settings, tracks } = await loadPublicRadioPayload();
   const origin = `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
   const m3u = buildRadioM3uPlaylist(tracks, settings, origin);
   res.setHeader('Content-Type', 'audio/x-mpegurl; charset=utf-8');
   res.setHeader('Content-Disposition', 'inline; filename="radio-bara3im-aljanoub.m3u"');
   res.send(m3u);
+});
+
+app.get('/api/public/gdrive-audio/:fileId', async (req, res) => {
+  const fileId = String(req.params.fileId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{10,80}$/.test(fileId)) {
+    res.status(400).json({ error: 'معرّف ملف Google Drive غير صالح.' });
+    return;
+  }
+
+  const reqHeaders: Record<string, string> = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+  };
+  if (typeof req.headers.range === 'string' && req.headers.range) {
+    reqHeaders.Range = req.headers.range;
+  }
+
+  const candidateUrls = [
+    `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`,
+    `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}&confirm=t`,
+  ];
+
+  for (const candidateUrl of candidateUrls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const upstream = await fetch(candidateUrl, {
+        headers: reqHeaders,
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      const contentType = upstream.headers.get('content-type') || '';
+      if (!upstream.ok || contentType.toLowerCase().includes('text/html')) {
+        continue;
+      }
+
+      res.status(upstream.status);
+      res.setHeader(
+        'Content-Type',
+        contentType && !contentType.includes('octet-stream') ? contentType : 'audio/mpeg'
+      );
+      const contentLength = upstream.headers.get('content-length');
+      if (contentLength) res.setHeader('Content-Length', contentLength);
+      const contentRange = upstream.headers.get('content-range');
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+      res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+
+      if (!upstream.body) {
+        res.end();
+        return;
+      }
+      const nodeStream = Readable.fromWeb(upstream.body as unknown as NodeWebReadableStream);
+      nodeStream.on('error', () => {
+        if (!res.headersSent) res.status(502).end();
+      });
+      nodeStream.pipe(res);
+      return;
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+
+  res.status(502).json({
+    error: 'تعذر تشغيل الملف الصوتي من Google Drive. تأكد من تفعيل مشاركة الملف أو المجلد للعموم.',
+  });
 });
 
 app.post('/api/public/visit', (req, res) => {
@@ -1459,12 +1542,70 @@ app.put('/api/admin/settings', requirePermission('manage_settings'), (req, res) 
     const val = req.body?.[key];
     if (typeof val === 'string') {
       let trimmed = val.trim();
-      if ((key === 'hero_cover_url' || key === 'logo_url') && trimmed) {
+      if ((key === 'hero_cover_url' || key === 'logo_url' || key === 'radio_logo_url') && trimmed) {
         if (!isSafeUrl(trimmed)) {
           res.status(400).json({ error: `الرابط المدخل للحقل ${key} غير صالح.` });
           return;
         }
         trimmed = normalizeImageUrl(trimmed);
+      }
+      if (key === 'hero_secondary_btn_target' && trimmed) {
+        if (!trimmed.startsWith('/') && !isSafeUrl(trimmed)) {
+          res.status(400).json({
+            error: 'وجهة زر الدعوة الثاني غير صالحة (يجب أن تكون مساراً داخلياً يبدأ بـ / أو رابط https://).',
+          });
+          return;
+        }
+      }
+      if (key === 'hero_extra_buttons_json') {
+        try {
+          const parsed = JSON.parse(trimmed || '[]');
+          if (!Array.isArray(parsed)) {
+            res.status(400).json({ error: 'قائمة أزرار الواجهة الإضافية غير صالحة.' });
+            return;
+          }
+          const cleanButtons: Array<{
+            id: string;
+            label: string;
+            target_type: 'category' | 'route' | 'url';
+            target_value: string;
+            enabled: boolean;
+          }> = [];
+          for (let idx = 0; idx < parsed.length; idx++) {
+            const entry = parsed[idx] as Record<string, unknown>;
+            if (!entry || typeof entry !== 'object') continue;
+            const label = typeof entry.label === 'string' ? entry.label.trim().slice(0, 60) : '';
+            const targetValue = typeof entry.target_value === 'string' ? entry.target_value.trim() : '';
+            const targetType: 'category' | 'route' | 'url' =
+              entry.target_type === 'category' || entry.target_type === 'url'
+                ? entry.target_type
+                : 'route';
+            if (!label || !targetValue) continue;
+            if (targetType === 'url' && !isSafeUrl(targetValue)) {
+              res.status(400).json({
+                error: 'أحد الروابط الخارجية في أزرار الواجهة الإضافية غير صالح.',
+              });
+              return;
+            }
+            if (targetType === 'route' && !targetValue.startsWith('/')) {
+              res.status(400).json({
+                error: 'أحد المسارات الداخلية في أزرار الواجهة الإضافية غير صالح.',
+              });
+              return;
+            }
+            cleanButtons.push({
+              id: typeof entry.id === 'string' && entry.id ? entry.id.slice(0, 50) : `hero-btn-${idx + 1}`,
+              label,
+              target_type: targetType,
+              target_value: targetValue,
+              enabled: entry.enabled !== false,
+            });
+          }
+          trimmed = JSON.stringify(cleanButtons);
+        } catch {
+          res.status(400).json({ error: 'صيغة بيانات أزرار الواجهة الإضافية غير صالحة.' });
+          return;
+        }
       }
       if (key.startsWith('bg_') && trimmed) {
         if (!isSafeBackgroundValue(trimmed)) {
@@ -1553,10 +1694,18 @@ app.put('/api/admin/settings', requirePermission('manage_settings'), (req, res) 
           return;
         }
       }
-      if ((key === 'radio_live_stream_url' || key === 'radio_jingle_url') && trimmed) {
+      if (key === 'radio_live_stream_url' && trimmed) {
         if (!isSafeUrl(trimmed)) {
           res.status(400).json({
-            error: `الرابط المدخل للحقل ${key} غير صالح (يجب أن يبدأ بـ https:// أو http://).`,
+            error: 'رابط البث الإذاعي المباشر غير صالح (يجب أن يبدأ بـ https:// أو http://).',
+          });
+          return;
+        }
+      }
+      if ((key === 'radio_jingle_url' || key === 'radio_gdrive_audio_url') && trimmed) {
+        if (!isValidMultiUrlInput(trimmed)) {
+          res.status(400).json({
+            error: `أحد الروابط المدخلة للحقل ${key} غير صالح (يجب أن تبدأ الروابط بـ https:// أو http://).`,
           });
           return;
         }

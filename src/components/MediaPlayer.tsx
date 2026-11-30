@@ -433,11 +433,13 @@ function MultiLayoutGalleryRenderer({
   const [activeIndex, setActiveIndex] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
-  const carouselRef = useRef<HTMLDivElement | null>(null);
+  const carouselCardRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const [carouselIdx, setCarouselIdx] = useState(0);
 
   useEffect(() => {
     setZoom(1);
     setActiveIndex(0);
+    setCarouselIdx(0);
   }, [safeImages.length]);
 
   const openAt = (idx: number) => {
@@ -458,10 +460,13 @@ function MultiLayoutGalleryRenderer({
 
   const currentSrc = safeImages[activeIndex] || safeImages[0];
 
-  const scrollCarousel = (dir: -1 | 1) => {
-    const el = carouselRef.current;
-    if (!el) return;
-    el.scrollBy({ left: dir * 320, behavior: 'smooth' });
+  const scrollCarousel = (delta: -1 | 1) => {
+    const nextIdx = (carouselIdx + delta + safeImages.length) % safeImages.length;
+    setCarouselIdx(nextIdx);
+    const targetCard = carouselCardRefs.current[nextIdx];
+    if (targetCard) {
+      targetCard.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
   };
 
   const renderCard = (imgUrl: string, idx: number, aspectClass = 'aspect-[4/3]') => (
@@ -708,7 +713,7 @@ function MultiLayoutGalleryRenderer({
             <div className="flex items-center justify-end gap-2 mb-3">
               <button
                 type="button"
-                onClick={() => scrollCarousel(1)}
+                onClick={() => scrollCarousel(-1)}
                 aria-label="السابق"
                 className="p-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer"
               >
@@ -716,7 +721,7 @@ function MultiLayoutGalleryRenderer({
               </button>
               <button
                 type="button"
-                onClick={() => scrollCarousel(-1)}
+                onClick={() => scrollCarousel(1)}
                 aria-label="التالي"
                 className="p-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer"
               >
@@ -726,12 +731,14 @@ function MultiLayoutGalleryRenderer({
           )}
 
           <div
-            ref={carouselRef}
             className="flex items-stretch gap-4 overflow-x-auto pb-2 snap-x snap-mandatory"
           >
             {safeImages.map((imgUrl, idx) => (
               <div
                 key={`${imgUrl}-${idx}`}
+                ref={(el) => {
+                  carouselCardRefs.current[idx] = el;
+                }}
                 className="shrink-0 w-[85%] sm:w-[48%] lg:w-[38%] snap-start"
               >
                 {renderCard(imgUrl, idx, 'aspect-[4/3]')}
@@ -818,13 +825,27 @@ export function MediaPlayer({
   const [videoError, setVideoError] = useState(false);
 
   const safeEmbed = isSafeUrl(embedUrl) ? embedUrl : '';
-  const hasGalleryExtras =
-    contentType !== 'image' &&
-    contentType !== 'project' &&
-    galleryUrls.map(normalizeImageUrl).some(isSafeUrl);
   const validExtraMedia = extraMedia.filter(
     (item) => isSafeUrl(item.embed_url) || isSafeUrl(item.original_url)
   );
+  const extraImageUrls = validExtraMedia
+    .filter((item) => item.content_type === 'image')
+    .map((item) => normalizeImageUrl(item.original_url || item.embed_url))
+    .filter(isSafeUrl);
+  const nonImageExtraMedia = validExtraMedia.filter(
+    (item) => item.content_type !== 'image'
+  );
+  const combinedGalleryUrls = Array.from(
+    new Set(
+      [...galleryUrls, ...extraImageUrls]
+        .map((u) => (u ? normalizeImageUrl(u) : ''))
+        .filter(isSafeUrl)
+    )
+  );
+  const hasGalleryExtras =
+    contentType !== 'image' &&
+    contentType !== 'project' &&
+    combinedGalleryUrls.length > 0;
 
   const renderPrimaryPlayer = () => {
     if (!safeEmbed && contentType !== 'image' && contentType !== 'project') {
@@ -840,112 +861,176 @@ export function MediaPlayer({
       );
     }
 
-  // 1. Google Drive / Docs / Slides official preview embed
-  if (sourceMethod === 'gdrive' && safeEmbed) {
-    const isAudioOrCompact = contentType === 'audio';
-    return (
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50 border-b border-slate-200">
-          <span className="text-xs text-slate-600">عارض Google Drive المدمج</span>
-          <button
-            type="button"
-            onClick={() => setFullscreenDoc((v) => !v)}
-            className="inline-flex items-center gap-1.5 text-xs text-slate-700 hover:text-[#1E40AF] cursor-pointer"
-          >
-            {fullscreenDoc ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-            <span>{fullscreenDoc ? 'تصغير الإطار' : 'توسيع العرض'}</span>
-          </button>
+    // 1. Image / Art Gallery (checked BEFORE gdrive iframe so Drive images also obey gallery_layout_mode & click-zoom)
+    if (contentType === 'image') {
+      const primaryImg = normalizeImageUrl(originalUrl || safeEmbed || thumbnailUrl || '');
+      const imgs = Array.from(
+        new Set(
+          [primaryImg, thumbnailUrl, ...combinedGalleryUrls]
+            .map((u) => (u ? normalizeImageUrl(u) : ''))
+            .filter((u) => isSafeUrl(u))
+        )
+      );
+      if (imgs.length > 0) {
+        return <InteractiveImageGallery images={imgs} title={title} compact={compact} />;
+      }
+    }
+
+    // 2. Comprehensive School Project Showcase (Images + Embedded Document/Media, including Drive projects)
+    if (contentType === 'project') {
+      const isEmbedImage = Boolean(
+        safeEmbed &&
+          (detectDirectFileType(safeEmbed)?.contentType === 'image' ||
+            (sourceMethod === 'gdrive' && detectDirectFileType(originalUrl)?.contentType === 'image'))
+      );
+      const projectImages = Array.from(
+        new Set(
+          [
+            thumbnailUrl,
+            isEmbedImage ? normalizeImageUrl(originalUrl || safeEmbed) : '',
+            ...combinedGalleryUrls,
+          ]
+            .map((u) => (u ? normalizeImageUrl(u) : ''))
+            .filter((u) => isSafeUrl(u))
+        )
+      );
+
+      return (
+        <div className="space-y-6">
+          {projectImages.length > 0 && (
+            <InteractiveImageGallery images={projectImages} title={title} compact={compact} />
+          )}
+
+          {safeEmbed && !isEmbedImage && safeEmbed !== normalizeImageUrl(thumbnailUrl || '') && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+                <div className="flex items-center gap-2 text-xs text-slate-600">
+                  <FileText className="w-4 h-4 text-[#1E40AF]" />
+                  <span>ملف توثيق المشروع والبحث المرفق</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFullscreenDoc((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs text-slate-700 hover:text-[#1E40AF] cursor-pointer"
+                >
+                  {fullscreenDoc ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                  <span>{fullscreenDoc ? 'تصغير' : 'توسيع'}</span>
+                </button>
+              </div>
+              <div className={`w-full bg-slate-100 ${fullscreenDoc ? 'h-[80vh]' : 'h-[540px]'}`}>
+                <iframe
+                  src={safeEmbed}
+                  title={`${title} - مرفق المشروع`}
+                  className="w-full h-full border-0"
+                  allow="autoplay; encrypted-media; fullscreen"
+                  allowFullScreen
+                />
+              </div>
+            </div>
+          )}
+
+          {!safeEmbed && !projectImages.length && isAdminPreview && (
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-6 text-sm text-slate-600">
+              أضف صورة غلاف أو رابط ملف للمشروع ({originalUrl || 'بدون رابط'}) لمعاينته هنا.
+            </div>
+          )}
         </div>
-        <div
-          className={`w-full bg-slate-900/5 ${
-            fullscreenDoc
-              ? 'h-[80vh]'
-              : isAudioOrCompact
-                ? 'h-[180px]'
-                : contentType === 'pdf' || contentType === 'presentation'
-                  ? 'h-[580px]'
-                  : 'aspect-video'
-          }`}
-        >
+      );
+    }
+
+    // 3. Google Drive / Docs / Slides official preview embed (for video, audio, pdf, presentation)
+    if (sourceMethod === 'gdrive' && safeEmbed) {
+      const isAudioOrCompact = contentType === 'audio';
+      return (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+            <span className="text-xs text-slate-600">عارض Google Drive المدمج</span>
+            <button
+              type="button"
+              onClick={() => setFullscreenDoc((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-xs text-slate-700 hover:text-[#1E40AF] cursor-pointer"
+            >
+              {fullscreenDoc ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span>{fullscreenDoc ? 'تصغير الإطار' : 'توسيع العرض'}</span>
+            </button>
+          </div>
+          <div
+            className={`w-full bg-slate-900/5 ${
+              fullscreenDoc
+                ? 'h-[80vh]'
+                : isAudioOrCompact
+                  ? 'h-[180px]'
+                  : contentType === 'pdf' || contentType === 'presentation'
+                    ? 'h-[580px]'
+                    : 'aspect-video'
+            }`}
+          >
+            <iframe
+              src={safeEmbed}
+              title={title}
+              className="w-full h-full border-0"
+              allow="autoplay; encrypted-media; fullscreen"
+              allowFullScreen
+            />
+          </div>
+        </div>
+      );
+    }
+
+    // 4. YouTube Embedded Player
+    if (sourceMethod === 'youtube' && safeEmbed) {
+      return (
+        <div className="bg-slate-950 rounded-xl overflow-hidden border border-slate-200 aspect-video relative">
           <iframe
             src={safeEmbed}
             title={title}
             className="w-full h-full border-0"
-            allow="autoplay; encrypted-media; fullscreen"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             allowFullScreen
           />
         </div>
-      </div>
-    );
-  }
+      );
+    }
 
-  // 2. YouTube Embedded Player
-  if (sourceMethod === 'youtube' && safeEmbed) {
-    return (
-      <div className="bg-slate-950 rounded-xl overflow-hidden border border-slate-200 aspect-video relative">
-        <iframe
-          src={safeEmbed}
-          title={title}
-          className="w-full h-full border-0"
-          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-          allowFullScreen
-        />
-      </div>
-    );
-  }
+    // 5. Direct Video (MP4 / WebM)
+    if (contentType === 'video' && safeEmbed) {
+      return (
+        <div className="bg-slate-950 rounded-xl overflow-hidden border border-slate-200">
+          {videoError ? (
+            <div className="p-10 text-center text-white space-y-2">
+              <AlertCircle className="w-8 h-8 text-amber-400 mx-auto" />
+              <p className="text-sm">تعذر تشغيل ملف الفيديو المباشر في المتصفح.</p>
+              {isAdminPreview && (
+                <p className="text-xs text-slate-400">
+                  تأكد من أن الرابط مباشر بصيغة MP4 أو WebM ويدعم التشغيل العام بدون قيود CORS.
+                </p>
+              )}
+            </div>
+          ) : (
+            <video
+              src={safeEmbed}
+              poster={
+                thumbnailUrl && isSafeUrl(normalizeImageUrl(thumbnailUrl))
+                  ? normalizeImageUrl(thumbnailUrl)
+                  : undefined
+              }
+              controls
+              playsInline
+              preload="metadata"
+              onError={() => setVideoError(true)}
+              className="w-full aspect-video max-h-[600px] bg-black"
+            />
+          )}
+        </div>
+      );
+    }
 
-  // 3. Direct Video (MP4 / WebM)
-  if (contentType === 'video' && safeEmbed) {
-    return (
-      <div className="bg-slate-950 rounded-xl overflow-hidden border border-slate-200">
-        {videoError ? (
-          <div className="p-10 text-center text-white space-y-2">
-            <AlertCircle className="w-8 h-8 text-amber-400 mx-auto" />
-            <p className="text-sm">تعذر تشغيل ملف الفيديو المباشر في المتصفح.</p>
-            {isAdminPreview && (
-              <p className="text-xs text-slate-400">
-                تأكد من أن الرابط مباشر بصيغة MP4 أو WebM ويدعم التشغيل العام بدون قيود CORS.
-              </p>
-            )}
-          </div>
-        ) : (
-          <video
-            src={safeEmbed}
-            poster={
-              thumbnailUrl && isSafeUrl(normalizeImageUrl(thumbnailUrl))
-                ? normalizeImageUrl(thumbnailUrl)
-                : undefined
-            }
-            controls
-            playsInline
-            preload="metadata"
-            onError={() => setVideoError(true)}
-            className="w-full aspect-video max-h-[600px] bg-black"
-          />
-        )}
-      </div>
-    );
-  }
+    // 6. Direct Audio / School Radio
+    if (contentType === 'audio' && safeEmbed) {
+      return <AudioRadioPlayer src={safeEmbed} title={title} thumbnailUrl={thumbnailUrl} compact={compact} />;
+    }
 
-  // 4. Direct Audio / School Radio
-  if (contentType === 'audio' && safeEmbed) {
-    return <AudioRadioPlayer src={safeEmbed} title={title} thumbnailUrl={thumbnailUrl} compact={compact} />;
-  }
-
-  // 5. Image / Art Gallery
-  if (contentType === 'image') {
-    const imgs = Array.from(
-      new Set(
-        [safeEmbed || thumbnailUrl, ...galleryUrls]
-          .map((u) => (u ? normalizeImageUrl(u) : ''))
-          .filter((u) => isSafeUrl(u))
-      )
-    );
-    return <InteractiveImageGallery images={imgs} title={title} compact={compact} />;
-  }
-
-  // 6. PDF / Digital Magazine / Presentation Slides
-  if (contentType === 'pdf' || contentType === 'presentation') {
+    // 7. PDF / Digital Magazine / Presentation Slides
     return (
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50 border-b border-slate-200">
@@ -976,69 +1061,17 @@ export function MediaPlayer({
         </div>
       </div>
     );
-  }
-
-  // 7. Comprehensive School Project Showcase (Images + Embedded Document/Media)
-  const isEmbedImage = Boolean(safeEmbed && detectDirectFileType(safeEmbed)?.contentType === 'image');
-  const projectImages = Array.from(
-    new Set(
-      [thumbnailUrl, isEmbedImage ? safeEmbed : '', ...galleryUrls]
-        .map((u) => (u ? normalizeImageUrl(u) : ''))
-        .filter((u) => isSafeUrl(u))
-    )
-  );
-
-  return (
-    <div className="space-y-6">
-      {projectImages.length > 0 && (
-        <InteractiveImageGallery images={projectImages} title={title} compact={compact} />
-      )}
-
-      {safeEmbed && !isEmbedImage && safeEmbed !== normalizeImageUrl(thumbnailUrl || '') && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50 border-b border-slate-200">
-            <div className="flex items-center gap-2 text-xs text-slate-600">
-              <FileText className="w-4 h-4 text-[#1E40AF]" />
-              <span>ملف توثيق المشروع والبحث المرفق</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setFullscreenDoc((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-xs text-slate-700 hover:text-[#1E40AF] cursor-pointer"
-            >
-              {fullscreenDoc ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              <span>{fullscreenDoc ? 'تصغير' : 'توسيع'}</span>
-            </button>
-          </div>
-          <div className={`w-full bg-slate-100 ${fullscreenDoc ? 'h-[80vh]' : 'h-[540px]'}`}>
-            <iframe
-              src={safeEmbed}
-              title={`${title} - مرفق المشروع`}
-              className="w-full h-full border-0"
-              allowFullScreen
-            />
-          </div>
-        </div>
-      )}
-
-      {!safeEmbed && !projectImages.length && isAdminPreview && (
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-6 text-sm text-slate-600">
-          أضف صورة غلاف أو رابط ملف للمشروع ({originalUrl || 'بدون رابط'}) لمعاينته هنا.
-        </div>
-      )}
-    </div>
-  );
   };
 
   return (
     <div className="space-y-6">
       {renderPrimaryPlayer()}
       {hasGalleryExtras && (
-        <CoordinatedGallerySection images={galleryUrls} title={title} compact={compact} />
+        <CoordinatedGallerySection images={combinedGalleryUrls} title={title} compact={compact} />
       )}
-      {validExtraMedia.length > 0 && (
+      {nonImageExtraMedia.length > 0 && (
         <div className="space-y-5">
-          {validExtraMedia.map((media, idx) => {
+          {nonImageExtraMedia.map((media, idx) => {
             const mediaTitle =
               media.title.trim() || `${CONTENT_TYPE_LABELS[media.content_type]} إضافي (${idx + 2})`;
             return (

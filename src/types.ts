@@ -82,6 +82,11 @@ export interface PlatformSettings {
   hero_badge_text: string;
   hero_primary_btn_text: string;
   hero_secondary_btn_text: string;
+  hero_secondary_btn_enabled: string;
+  hero_secondary_btn_target: string;
+  hero_extra_buttons_json: string;
+  hero_random_btn_enabled: string;
+  hero_random_btn_text: string;
   footer_publish_note: string;
   primary_color: string;
   // Main navigation labels
@@ -160,6 +165,9 @@ export interface PlatformSettings {
   radio_live_stream_url: string;
   radio_live_active: string;
   radio_jingle_url: string;
+  radio_gdrive_audio_url: string;
+  radio_pinned_below_announcement: string;
+  radio_logo_url: string;
   radio_effects_enabled: string;
   radio_shuffle_enabled: string;
   radio_show_visualizer: string;
@@ -200,6 +208,13 @@ export interface RadioTrack {
   gdriveFileId: string | null;
   thumbnailUrl: string;
   publishDate: string;
+}
+
+export interface RadioJingleItem {
+  id: string;
+  title: string;
+  streamUrl: string;
+  gdriveFileId: string | null;
 }
 
 export type UiSoundPreset = 'classic' | 'soft' | 'chime' | 'playful' | 'crisp';

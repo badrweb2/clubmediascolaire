@@ -5,6 +5,7 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   FolderKanban,
   Headphones,
   Image as ImageIcon,
@@ -12,12 +13,18 @@ import {
   Megaphone,
   Play,
   Search,
+  Shuffle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { WorkCard } from '../../components/WorkCard.tsx';
 import { AudioRadioPlayer } from '../../components/MediaPlayer.tsx';
+import { FloatingRadioPlayer } from '../../components/FloatingRadioPlayer.tsx';
 import { isSafeUrl, normalizeImageUrl } from '../../lib/mediaUtils.ts';
-import { isSettingEnabled, parseHeroExtraCoversJson } from '../../lib/settingsDefaults.ts';
+import {
+  isSettingEnabled,
+  parseHeroExtraButtonsJson,
+  parseHeroExtraCoversJson,
+} from '../../lib/settingsDefaults.ts';
 import { resolveBackgroundStyle, resolveCardRadiusClass } from '../../lib/themePresets.ts';
 import type { Category, PlatformSettings, PublicSiteStats, WorkItem } from '../../types.ts';
 
@@ -117,6 +124,64 @@ export function HomePage() {
   const announcementColor = settings.announcement_bg_color || accentColor;
   const tickerDurationSec = Math.max(14, Math.min(34, Math.round(announcementText.length * 0.24)));
 
+  const heroExtraButtons = useMemo(
+    () => parseHeroExtraButtonsJson(settings.hero_extra_buttons_json).filter((btn) => btn.enabled),
+    [settings.hero_extra_buttons_json]
+  );
+
+  const secondaryBtnTarget = (settings.hero_secondary_btn_target || '/projects').trim() || '/projects';
+  const showSecondaryBtn = isSettingEnabled(settings.hero_secondary_btn_enabled);
+  const showRandomBtn = settings.hero_random_btn_enabled === '1';
+  const [pickingRandom, setPickingRandom] = useState(false);
+
+  const handleRandomWorkClick = async () => {
+    if (pickingRandom) return;
+    setPickingRandom(true);
+    try {
+      const seenIds = new Set<number>();
+      const pool: WorkItem[] = [];
+      if (sections) {
+        const arrays = [
+          sections.latest,
+          sections.mostViewed,
+          sections.featured,
+          sections.radioCorner,
+          sections.artCorner,
+          sections.videoCorner,
+          sections.projectCorner,
+        ];
+        for (const arr of arrays) {
+          for (const item of arr || []) {
+            if (item && Number.isInteger(item.id) && !seenIds.has(item.id)) {
+              seenIds.add(item.id);
+              pool.push(item);
+            }
+          }
+        }
+      }
+      if (pool.length === 0) {
+        const resp = await fetch('/api/public/works?limit=50');
+        const payload = (await resp.json().catch(() => ({}))) as { items?: WorkItem[] };
+        for (const item of payload.items || []) {
+          if (item && Number.isInteger(item.id) && !seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            pool.push(item);
+          }
+        }
+      }
+      if (pool.length > 0) {
+        const picked = pool[Math.floor(Math.random() * pool.length)];
+        navigate(`/work/${picked.id}`);
+      } else {
+        navigate('/works');
+      }
+    } catch {
+      navigate('/works');
+    } finally {
+      setPickingRandom(false);
+    }
+  };
+
   return (
     <div className="space-y-16 md:space-y-20">
       {/* 1. Split Editorial Hero Section */}
@@ -161,14 +226,73 @@ export function HomePage() {
                   <Search className="w-4 h-4" />
                   <span>{settings.hero_primary_btn_text || 'تصفح جميع الإنتاجات'}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/projects')}
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm font-medium transition-all duration-300 hover:bg-slate-50 hover:-translate-y-0.5 hover:scale-[1.03] hover:shadow-sm active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <FolderKanban className="w-4 h-4 text-[#1E40AF]" />
-                  <span>{settings.hero_secondary_btn_text || 'المشاريع والابتكارات'}</span>
-                </button>
+
+                {showSecondaryBtn &&
+                  (secondaryBtnTarget.startsWith('/') ? (
+                    <button
+                      type="button"
+                      onClick={() => navigate(secondaryBtnTarget)}
+                      className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm font-medium transition-all duration-300 hover:bg-slate-50 hover:-translate-y-0.5 hover:scale-[1.03] hover:shadow-sm active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <FolderKanban className="w-4 h-4 text-[#1E40AF]" />
+                      <span>{settings.hero_secondary_btn_text || 'المشاريع والابتكارات'}</span>
+                    </button>
+                  ) : isSafeUrl(secondaryBtnTarget) ? (
+                    <a
+                      href={secondaryBtnTarget}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm font-medium transition-all duration-300 hover:bg-slate-50 hover:-translate-y-0.5 hover:scale-[1.03] hover:shadow-sm active:scale-95 whitespace-nowrap shrink-0"
+                    >
+                      <ExternalLink className="w-4 h-4 text-[#1E40AF]" />
+                      <span>{settings.hero_secondary_btn_text || 'المشاريع والابتكارات'}</span>
+                    </a>
+                  ) : null)}
+
+                {heroExtraButtons.map((btn) => {
+                  if (btn.target_type === 'url') {
+                    if (!isSafeUrl(btn.target_value)) return null;
+                    return (
+                      <a
+                        key={btn.id}
+                        href={btn.target_value}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 px-4 py-3 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm font-medium transition-all duration-300 hover:bg-slate-50 hover:-translate-y-0.5 hover:scale-[1.03] hover:shadow-sm active:scale-95 whitespace-nowrap shrink-0"
+                      >
+                        <ExternalLink className="w-4 h-4 text-[#1E40AF]" />
+                        <span>{btn.label}</span>
+                      </a>
+                    );
+                  }
+                  const dest =
+                    btn.target_type === 'category'
+                      ? `/works?categoryId=${btn.target_value}`
+                      : btn.target_value;
+                  return (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      onClick={() => navigate(dest)}
+                      className="inline-flex items-center gap-2 px-4 py-3 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm font-medium transition-all duration-300 hover:bg-slate-50 hover:-translate-y-0.5 hover:scale-[1.03] hover:shadow-sm active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <ArrowLeft className="w-4 h-4 text-[#1E40AF]" />
+                      <span>{btn.label}</span>
+                    </button>
+                  );
+                })}
+
+                {showRandomBtn && (
+                  <button
+                    type="button"
+                    disabled={pickingRandom}
+                    onClick={() => void handleRandomWorkClick()}
+                    className="inline-flex items-center gap-2 px-4 py-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-sm font-medium transition-all duration-300 hover:bg-amber-100 hover:-translate-y-0.5 hover:scale-[1.03] hover:shadow-sm active:scale-95 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                  >
+                    <Shuffle className="w-4 h-4 text-amber-700" />
+                    <span>{settings.hero_random_btn_text || 'إنتاج عشوائي'}</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -283,6 +407,12 @@ export function HomePage() {
               </div>
             </div>
           )}
+
+          {/* Pinned Radio Bar Below HomePage Announcement Banner */}
+          {isSettingEnabled(ctxSettings.radio_enabled) &&
+            ctxSettings.radio_pinned_below_announcement === '1' && (
+              <FloatingRadioPlayer variant="pinned" />
+            )}
 
           {/* 4-Column Real Institutional Statistics Row */}
           {isSettingEnabled(settings.show_stats_bar) && (

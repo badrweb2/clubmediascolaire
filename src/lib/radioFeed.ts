@@ -5,7 +5,8 @@ import {
   normalizeImageUrl,
 } from './mediaUtils.ts';
 import { isSettingEnabled, parseRadioCategoryIdsJson } from './settingsDefaults.ts';
-import type { Category, PlatformSettings, RadioTrack, WorkItem } from '../types.ts';
+import { buildGdriveAudioProxyUrl, resolveMultiAudioSourceEntries } from './gdriveFolder.ts';
+import type { Category, PlatformSettings, RadioJingleItem, RadioTrack, WorkItem } from '../types.ts';
 
 /**
  * Resolves the category & subcategory IDs that supply tracks to the radio.
@@ -91,7 +92,7 @@ function buildTrackCandidate(params: {
     ytId ? 'youtube' : gdriveFileId ? 'gdrive' : sourceMethod;
 
   const streamUrl = gdriveFileId
-    ? `https://drive.google.com/uc?export=download&id=${gdriveFileId}`
+    ? buildGdriveAudioProxyUrl(gdriveFileId)
     : isSafeUrl(rawEmbed)
       ? rawEmbed
       : rawPrimary;
@@ -173,6 +174,59 @@ export function extractRadioTracksFromWorks(
   }
 
   return tracks;
+}
+
+export async function resolveRadioExternalTracks(
+  rawInput: string | undefined,
+  stationName?: string
+): Promise<RadioTrack[]> {
+  const entries = await resolveMultiAudioSourceEntries(rawInput, 'فقرة إذاعية');
+  return entries.map((entry, idx) => ({
+    key: `gdrive-ext-${entry.id}-${idx}`,
+    workId: 0,
+    title: entry.title,
+    studentName: stationName || 'إذاعة براعم الجنوب',
+    categoryName: 'أرشيف إذاعي',
+    contentType: 'audio',
+    sourceMethod: entry.gdriveFileId ? 'gdrive' : 'direct',
+    originalUrl: entry.originalUrl,
+    embedUrl: entry.gdriveFileId
+      ? `https://drive.google.com/file/d/${entry.gdriveFileId}/preview`
+      : entry.streamUrl,
+    streamUrl: entry.streamUrl,
+    youtubeId: null,
+    gdriveFileId: entry.gdriveFileId,
+    thumbnailUrl: '/src/assets/images/thumb_school_radio_1795563100335.jpg',
+    publishDate: '',
+  }));
+}
+
+export async function resolveRadioJingles(
+  rawInput: string | undefined
+): Promise<RadioJingleItem[]> {
+  const entries = await resolveMultiAudioSourceEntries(rawInput, 'فاصل إعلاني');
+  return entries.map((entry) => ({
+    id: entry.id,
+    title: entry.title,
+    streamUrl: entry.streamUrl,
+    gdriveFileId: entry.gdriveFileId,
+  }));
+}
+
+export function mergeRadioTracks(
+  externalTracks: RadioTrack[],
+  workTracks: RadioTrack[]
+): RadioTrack[] {
+  const merged: RadioTrack[] = [];
+  const seenStreams = new Set<string>();
+
+  for (const t of [...externalTracks, ...workTracks]) {
+    const key = t.gdriveFileId ? `gd:${t.gdriveFileId}` : `url:${t.streamUrl}`;
+    if (seenStreams.has(key)) continue;
+    seenStreams.add(key);
+    merged.push(t);
+  }
+  return merged;
 }
 
 export function buildRadioM3uPlaylist(

@@ -1,4 +1,5 @@
 import type {
+  CustomNavItem,
   FaqItem,
   GalleryLayoutMode,
   PlatformSettings,
@@ -205,6 +206,11 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   hero_badge_text: 'المعرض الرقمي الدائم',
   hero_primary_btn_text: 'تصفح جميع الإنتاجات',
   hero_secondary_btn_text: 'المشاريع والابتكارات',
+  hero_secondary_btn_enabled: '1',
+  hero_secondary_btn_target: '/projects',
+  hero_extra_buttons_json: '[]',
+  hero_random_btn_enabled: '0',
+  hero_random_btn_text: 'إنتاج عشوائي',
   footer_publish_note:
     'تُراجع جميع الإنتاجات الطلابية وتُنشر بإشراف إدارة المؤسسة والنادي الإعلامي لضمان جودة المحتوى التربوي.',
   primary_color: '#1E40AF',
@@ -292,6 +298,9 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   radio_live_stream_url: '',
   radio_live_active: '0',
   radio_jingle_url: '',
+  radio_gdrive_audio_url: '',
+  radio_pinned_below_announcement: '0',
+  radio_logo_url: '',
   radio_effects_enabled: '1',
   radio_shuffle_enabled: '1',
   radio_show_visualizer: '1',
@@ -344,6 +353,8 @@ const EXPLICIT_EMPTY_ALLOWED_PREFIXES = [
   'announcement_',
   'hero_zoom_',
   'hero_extra_',
+  'hero_secondary_btn_',
+  'hero_random_btn_',
   'hidden_nav_',
   'custom_nav_',
   'social_',
@@ -383,13 +394,7 @@ export function parseFaqJson(raw: string): FaqItem[] {
   }
 }
 
-export function parseCustomNavItems(raw: string): Array<{
-  id: string;
-  label: string;
-  target_type: 'category' | 'route' | 'url';
-  target_value: string;
-  enabled: boolean;
-}> {
+export function parseCustomNavItems(raw: string): CustomNavItem[] {
   try {
     const parsed = JSON.parse(raw || '[]');
     if (!Array.isArray(parsed)) return [];
@@ -414,6 +419,10 @@ export function parseCustomNavItems(raw: string): Array<{
   } catch {
     return [];
   }
+}
+
+export function parseHeroExtraButtonsJson(raw: string | undefined): CustomNavItem[] {
+  return parseCustomNavItems(raw || '[]');
 }
 
 export function parseHiddenNavKeys(raw: string): string[] {

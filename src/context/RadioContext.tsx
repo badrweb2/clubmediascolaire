@@ -11,19 +11,19 @@ import { useApp } from './AppContext.tsx';
 import { isSafeUrl } from '../lib/mediaUtils.ts';
 import { isSettingEnabled } from '../lib/settingsDefaults.ts';
 import {
-  playCustomOrSynthJingle,
   playRadioStationIntro,
   playRadioTransitionStinger,
   playRadioTuningSweep,
   sendYouTubeAudioCommand,
 } from '../lib/radioEffects.ts';
-import type { RadioTrack } from '../types.ts';
+import type { RadioJingleItem, RadioTrack } from '../types.ts';
 
 export type RadioMode = 'archive' | 'live';
 
 interface RadioContextValue {
   tracks: RadioTrack[];
   queue: RadioTrack[];
+  jingles: RadioJingleItem[];
   currentIndex: number;
   currentTrack: RadioTrack | null;
   nextTrack: RadioTrack | null;
@@ -44,15 +44,12 @@ interface RadioContextValue {
   collapsed: boolean;
   setCollapsed: React.Dispatch<React.SetStateAction<boolean>>;
   togglePlay: () => Promise<void>;
-  playTrackAt: (trackKey: string) => Promise<void>;
   playNext: (withTuningEffect?: boolean) => Promise<void>;
   playPrev: () => Promise<void>;
   switchMode: (nextMode: RadioMode) => Promise<void>;
-  reshuffleQueue: () => void;
   toggleMute: () => void;
   setVolume: (val: number) => void;
   seekTo: (sec: number) => void;
-  triggerStinger: () => Promise<void>;
   refreshRadioFeed: () => Promise<void>;
 }
 
@@ -74,6 +71,10 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
 
   const [tracks, setTracks] = useState<RadioTrack[]>([]);
   const [queue, setQueue] = useState<RadioTrack[]>([]);
+  const [jingles, setJingles] = useState<RadioJingleItem[]>([]);
+  const [activeJingle, setActiveJingle] = useState<{ item: RadioJingleItem; seq: number } | null>(
+    null
+  );
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState<RadioMode>('archive');
@@ -86,8 +87,8 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
   const [duration, setDuration] = useState(0);
   const [errorMessage, setErrorMessage] = useState('');
   const [gdriveFallbackUrl, setGdriveFallbackUrl] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState<boolean>(() =>
-    isSettingEnabled(settings.radio_default_collapsed) && settings.radio_default_collapsed === '1'
+  const [collapsed, setCollapsed] = useState<boolean>(
+    () => settings.radio_default_collapsed === '1'
   );
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -96,18 +97,26 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
   const playingRef = useRef(false);
   const modeRef = useRef<RadioMode>(mode);
   const advanceInProgressRef = useRef(false);
+  const jinglesRef = useRef<RadioJingleItem[]>([]);
+  const activeJingleRef = useRef<{ item: RadioJingleItem; seq: number } | null>(null);
+  const lastJingleIdRef = useRef<string | null>(null);
+  const jingleSeqRef = useRef(0);
+  const queueRef = useRef<RadioTrack[]>([]);
+  const currentIndexRef = useRef(0);
 
   playingRef.current = playing;
   modeRef.current = mode;
+  jinglesRef.current = jingles;
+  activeJingleRef.current = activeJingle;
+  queueRef.current = queue;
+  currentIndexRef.current = currentIndex;
 
   const effectsEnabled = isSettingEnabled(settings.radio_effects_enabled);
   const shuffleEnabled = isSettingEnabled(settings.radio_shuffle_enabled);
   const liveStreamUrl = (settings.radio_live_stream_url || '').trim();
   const hasLiveStream = Boolean(liveStreamUrl && isSafeUrl(liveStreamUrl));
   const liveActive = hasLiveStream && isSettingEnabled(settings.radio_live_active);
-  const jingleUrl = (settings.radio_jingle_url || '').trim();
 
-  // Sync initial collapsed setting when settings load
   useEffect(() => {
     setCollapsed(settings.radio_default_collapsed === '1');
   }, [settings.radio_default_collapsed]);
@@ -117,9 +126,14 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await fetch('/api/public/radio');
       if (!res.ok) return;
-      const data = (await res.json()) as { tracks?: RadioTrack[] };
+      const data = (await res.json()) as {
+        tracks?: RadioTrack[];
+        jingles?: RadioJingleItem[];
+      };
       const fetched = Array.isArray(data.tracks) ? data.tracks : [];
+      const fetchedJingles = Array.isArray(data.jingles) ? data.jingles : [];
       setTracks(fetched);
+      setJingles(fetchedJingles);
       const nextQueue = shuffleEnabled ? shuffleArray(fetched) : fetched;
       setQueue(nextQueue);
       setCurrentIndex((prev) => (prev < nextQueue.length ? prev : 0));
@@ -137,6 +151,8 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
     settings.radio_category_ids_json,
     settings.radio_include_video_as_audio,
     settings.radio_shuffle_enabled,
+    settings.radio_gdrive_audio_url,
+    settings.radio_jingle_url,
   ]);
 
   const currentTrack = mode === 'archive' ? queue[currentIndex] || null : null;
@@ -145,7 +161,6 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       ? queue[(currentIndex + 1) % queue.length]
       : null;
 
-  // Apply volume & mute to both HTMLAudio and hidden YouTube player
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.volume = volume;
@@ -155,88 +170,113 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       sendYouTubeAudioCommand(ytIframeRef.current, 'setVolume', [Math.round(volume * 100)]);
       sendYouTubeAudioCommand(ytIframeRef.current, muted ? 'mute' : 'unMute');
     }
-  }, [volume, muted, currentTrack?.youtubeId, playing]);
+  }, [volume, muted, currentTrack?.youtubeId, playing, activeJingle]);
 
-  const advanceToIndex = useCallback(
-    async (nextIdx: number, opts?: { withSweep?: boolean; withBumper?: boolean; autoStart?: boolean }) => {
+  const pickRandomJingle = useCallback((): RadioJingleItem | null => {
+    const list = jinglesRef.current;
+    if (list.length === 0) return null;
+    if (list.length === 1) {
+      lastJingleIdRef.current = list[0].id;
+      return list[0];
+    }
+    const candidates = list.filter((item) => item.id !== lastJingleIdRef.current);
+    const pool = candidates.length > 0 ? candidates : list;
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
+    lastJingleIdRef.current = chosen.id;
+    return chosen;
+  }, []);
+
+  const advanceToNextTrack = useCallback(
+    async (opts?: { delta?: 1 | -1; withSweep?: boolean; withSynthBumper?: boolean; autoStart?: boolean }) => {
       if (advanceInProgressRef.current) return;
+      const list = queueRef.current;
+      if (list.length === 0) return;
+
       advanceInProgressRef.current = true;
       setErrorMessage('');
       setGdriveFallbackUrl(null);
+      setActiveJingle(null);
       setCurrentTime(0);
       setDuration(0);
 
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
-      if (ytIframeRef.current) {
-        sendYouTubeAudioCommand(ytIframeRef.current, 'pauseVideo');
-      }
+      if (audioRef.current) audioRef.current.pause();
+      if (ytIframeRef.current) sendYouTubeAudioCommand(ytIframeRef.current, 'pauseVideo');
 
       const shouldPlay = opts?.autoStart ?? playingRef.current;
+      const delta = opts?.delta ?? 1;
 
       try {
         if (shouldPlay && effectsEnabled) {
           if (opts?.withSweep) {
             setInJingleTransition(true);
-            setJingleLabel('انتقال موجي سريع...');
+            setJingleLabel('انتقال موجي...');
             await playRadioTuningSweep();
-          } else if (opts?.withBumper) {
+          } else if (opts?.withSynthBumper) {
             setInJingleTransition(true);
             setJingleLabel('فاصل إذاعي...');
-            await playCustomOrSynthJingle(jingleUrl);
+            await playRadioTransitionStinger();
           }
         }
       } finally {
         setInJingleTransition(false);
         setJingleLabel('');
-        setCurrentIndex(nextIdx);
-        if (shouldPlay) {
-          setPlaying(true);
+
+        let nextIdx = (currentIndexRef.current + delta + list.length) % list.length;
+        if (delta === 1 && currentIndexRef.current === list.length - 1 && shuffleEnabled && list.length > 2) {
+          const reshuffled = shuffleArray(list);
+          setQueue(reshuffled);
+          nextIdx = 0;
         }
+        setCurrentIndex(nextIdx);
+        if (shouldPlay) setPlaying(true);
         advanceInProgressRef.current = false;
       }
     },
-    [effectsEnabled, jingleUrl]
+    [effectsEnabled, shuffleEnabled]
   );
+
+  const startRandomAdJingle = useCallback(() => {
+    const picked = pickRandomJingle();
+    if (!picked) return false;
+    if (ytIframeRef.current) sendYouTubeAudioCommand(ytIframeRef.current, 'pauseVideo');
+    setErrorMessage('');
+    setGdriveFallbackUrl(null);
+    setCurrentTime(0);
+    setDuration(0);
+    jingleSeqRef.current += 1;
+    setInJingleTransition(true);
+    setJingleLabel(picked.title ? `فاصل إعلاني: ${picked.title}` : 'فاصل إعلاني إذاعي');
+    setActiveJingle({ item: picked, seq: jingleSeqRef.current });
+    setPlaying(true);
+    return true;
+  }, [pickRandomJingle]);
+
+  const handleTrackCompleted = useCallback(() => {
+    if (modeRef.current !== 'archive' || !playingRef.current) return;
+    // If an ad jingle just finished, advance to next random radio audio track
+    if (activeJingleRef.current) {
+      advanceToNextTrack({ delta: 1, autoStart: true });
+      return;
+    }
+    // Otherwise, play a random ad jingle from radio_jingle_url before next track
+    if (jinglesRef.current.length > 0) {
+      startRandomAdJingle();
+      return;
+    }
+    // Fallback to built-in synth stinger between tracks if enabled
+    advanceToNextTrack({ delta: 1, withSynthBumper: effectsEnabled, autoStart: true });
+  }, [advanceToNextTrack, effectsEnabled, startRandomAdJingle]);
 
   const playNext = useCallback(
     async (withTuningEffect = true) => {
-      if (queue.length === 0) return;
-      const nextIdx = (currentIndex + 1) % queue.length;
-      await advanceToIndex(nextIdx, {
-        withSweep: withTuningEffect,
-        withBumper: !withTuningEffect,
-        autoStart: true,
-      });
+      await advanceToNextTrack({ delta: 1, withSweep: withTuningEffect, autoStart: true });
     },
-    [queue.length, currentIndex, advanceToIndex]
+    [advanceToNextTrack]
   );
 
   const playPrev = useCallback(async () => {
-    if (queue.length === 0) return;
-    const prevIdx = (currentIndex - 1 + queue.length) % queue.length;
-    await advanceToIndex(prevIdx, { withSweep: true, autoStart: true });
-  }, [queue.length, currentIndex, advanceToIndex]);
-
-  const playTrackAt = useCallback(
-    async (trackKey: string) => {
-      const idx = queue.findIndex((t) => t.key === trackKey);
-      if (idx === -1) return;
-      setMode('archive');
-      await advanceToIndex(idx, { withSweep: true, autoStart: true });
-    },
-    [queue, advanceToIndex]
-  );
-
-  const reshuffleQueue = useCallback(() => {
-    const reshuffled = shuffleArray(tracks);
-    setQueue(reshuffled);
-    setCurrentIndex(0);
-    setCurrentTime(0);
-    setErrorMessage('');
-    setGdriveFallbackUrl(null);
-  }, [tracks]);
+    await advanceToNextTrack({ delta: -1, withSweep: true, autoStart: true });
+  }, [advanceToNextTrack]);
 
   const togglePlay = useCallback(async () => {
     setErrorMessage('');
@@ -268,14 +308,14 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    // Archive Mode
-    if (!currentTrack) {
+    // Archive / Radio Track Mode (or active Ad Jingle)
+    if (!currentTrack && !activeJingle) {
       setErrorMessage('لا توجد مقاطع صوتية منشورة في المحاور المحددة بعد.');
       return;
     }
 
     if (playing) {
-      if (currentTrack.youtubeId && ytIframeRef.current) {
+      if (currentTrack?.youtubeId && !activeJingle && ytIframeRef.current) {
         sendYouTubeAudioCommand(ytIframeRef.current, 'pauseVideo');
       } else if (audioRef.current) {
         audioRef.current.pause();
@@ -290,27 +330,28 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
     }
 
     setPlaying(true);
-    if (currentTrack.youtubeId) {
+    if (currentTrack?.youtubeId && !activeJingle) {
       sendYouTubeAudioCommand(ytIframeRef.current, 'playVideo');
     } else if (audioRef.current) {
       try {
         await audioRef.current.play();
       } catch {
-        // fallback handled by audio onError or browser block
+        // handled by audio onError or browser interaction policy
       }
     }
-  }, [mode, hasLiveStream, liveStreamUrl, playing, effectsEnabled, currentTrack]);
+  }, [mode, hasLiveStream, liveStreamUrl, playing, effectsEnabled, currentTrack, activeJingle]);
 
-  // Sync HTMLAudio src & playback whenever currentTrack or mode changes while playing
+  // Sync HTMLAudio src & playback whenever currentTrack, activeJingle, or mode changes
   useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
 
     if (mode === 'live') {
       if (hasLiveStream && el.src !== liveStreamUrl) {
+        el.setAttribute('data-track-key', `live:${liveStreamUrl}`);
         el.src = liveStreamUrl;
       }
-      if (playing && hasLiveStream && !inJingleTransition) {
+      if (playing && hasLiveStream) {
         el.play().catch(() => {
           setErrorMessage('تعذر الاتصال بالبث المباشر الحي.');
           setPlaying(false);
@@ -319,9 +360,26 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    // Ad Jingle Playback Takes Priority Over Regular Track
+    if (activeJingle) {
+      const jingleKey = `jingle:${activeJingle.item.id}:${activeJingle.seq}`;
+      if (el.getAttribute('data-track-key') !== jingleKey) {
+        el.setAttribute('data-track-key', jingleKey);
+        el.src = activeJingle.item.streamUrl;
+        el.load();
+      }
+      if (playing) {
+        el.play().catch(() => {
+          advanceToNextTrack({ delta: 1, autoStart: true });
+        });
+      }
+      return;
+    }
+
     if (!currentTrack || currentTrack.youtubeId) {
       el.pause();
       el.removeAttribute('src');
+      el.removeAttribute('data-track-key');
       el.load();
       return;
     }
@@ -338,12 +396,21 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
         // Ignore initial autoplay restriction until user gesture or fallback
       });
     }
-  }, [mode, hasLiveStream, liveStreamUrl, currentTrack, playing, inJingleTransition]);
+  }, [
+    mode,
+    hasLiveStream,
+    liveStreamUrl,
+    currentTrack,
+    activeJingle,
+    playing,
+    inJingleTransition,
+    advanceToNextTrack,
+  ]);
 
   // Listen for YouTube audio-only iframe state changes (0 = ended)
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
-      if (!currentTrack?.youtubeId || modeRef.current !== 'archive') return;
+      if (!currentTrack?.youtubeId || activeJingleRef.current || modeRef.current !== 'archive') return;
       if (typeof ev.data !== 'string') return;
       try {
         const parsed = JSON.parse(ev.data) as {
@@ -358,7 +425,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
             setDuration(parsed.info.duration);
           }
           if (parsed.info.playerState === 0 && playingRef.current) {
-            playNext(false);
+            handleTrackCompleted();
           }
         }
       } catch {
@@ -367,13 +434,14 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [currentTrack?.youtubeId, playNext]);
+  }, [currentTrack?.youtubeId, handleTrackCompleted]);
 
   const switchMode = useCallback(
     async (nextMode: RadioMode) => {
       if (nextMode === mode) return;
       setErrorMessage('');
       setGdriveFallbackUrl(null);
+      setActiveJingle(null);
 
       if (audioRef.current) audioRef.current.pause();
       if (ytIframeRef.current) sendYouTubeAudioCommand(ytIframeRef.current, 'pauseVideo');
@@ -386,7 +454,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
 
       if (effectsEnabled) {
         setInJingleTransition(true);
-        setJingleLabel(nextMode === 'live' ? 'تحويل إلى البث المباشر...' : 'عودة إلى بث الأرشيف...');
+        setJingleLabel(nextMode === 'live' ? 'تحويل إلى البث المباشر...' : 'العودة إلى بث الإذاعة...');
         await playRadioTuningSweep();
         setInJingleTransition(false);
         setJingleLabel('');
@@ -410,27 +478,19 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
     if (clamped > 0) setMuted(false);
   }, []);
 
-  const seekTo = useCallback((sec: number) => {
-    if (audioRef.current && !currentTrack?.youtubeId && modeRef.current === 'archive') {
-      audioRef.current.currentTime = Math.max(0, sec);
-      setCurrentTime(Math.max(0, sec));
-    }
-  }, [currentTrack?.youtubeId]);
-
-  const triggerStinger = useCallback(async () => {
-    setInJingleTransition(true);
-    setJingleLabel('فاصل إذاعة براعم الجنوب...');
-    try {
-      await (jingleUrl ? playCustomOrSynthJingle(jingleUrl) : playRadioTransitionStinger());
-    } finally {
-      setInJingleTransition(false);
-      setJingleLabel('');
-    }
-  }, [jingleUrl]);
+  const seekTo = useCallback(
+    (sec: number) => {
+      if (audioRef.current && !currentTrack?.youtubeId && !activeJingleRef.current && modeRef.current === 'archive') {
+        audioRef.current.currentTime = Math.max(0, sec);
+        setCurrentTime(Math.max(0, sec));
+      }
+    },
+    [currentTrack?.youtubeId]
+  );
 
   const ytOrigin = typeof window !== 'undefined' ? encodeURIComponent(window.location.origin) : '';
   const hiddenYtSrc =
-    mode === 'archive' && playing && !inJingleTransition && currentTrack?.youtubeId
+    mode === 'archive' && playing && !inJingleTransition && !activeJingle && currentTrack?.youtubeId
       ? `https://www.youtube.com/embed/${currentTrack.youtubeId}?autoplay=1&enablejsapi=1&playsinline=1&rel=0&origin=${ytOrigin}`
       : '';
 
@@ -438,6 +498,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
     () => ({
       tracks,
       queue,
+      jingles,
       currentIndex,
       currentTrack,
       nextTrack,
@@ -458,20 +519,18 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       collapsed,
       setCollapsed,
       togglePlay,
-      playTrackAt,
       playNext,
       playPrev,
       switchMode,
-      reshuffleQueue,
       toggleMute,
       setVolume,
       seekTo,
-      triggerStinger,
       refreshRadioFeed,
     }),
     [
       tracks,
       queue,
+      jingles,
       currentIndex,
       currentTrack,
       nextTrack,
@@ -491,15 +550,12 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       gdriveFallbackUrl,
       collapsed,
       togglePlay,
-      playTrackAt,
       playNext,
       playPrev,
       switchMode,
-      reshuffleQueue,
       toggleMute,
       setVolume,
       seekTo,
-      triggerStinger,
       refreshRadioFeed,
     ]
   );
@@ -523,9 +579,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
           }
         }}
         onEnded={() => {
-          if (modeRef.current === 'archive') {
-            playNext(false);
-          }
+          handleTrackCompleted();
         }}
         onError={() => {
           if (modeRef.current === 'live') {
@@ -535,13 +589,17 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
             }
             return;
           }
+          if (activeJingleRef.current) {
+            // Skip unreachable ad jingle gracefully and continue radio broadcast
+            advanceToNextTrack({ delta: 1, autoStart: playingRef.current });
+            return;
+          }
           if (currentTrack?.gdriveFileId) {
             setGdriveFallbackUrl(`https://drive.google.com/file/d/${currentTrack.gdriveFileId}/preview`);
             setErrorMessage('يحتاج هذا التسجيل إلى تشغيله عبر نافذة Google Drive المدمجة أدناه أو الانتقال للتالي.');
             setPlaying(false);
           } else if (playingRef.current && queue.length > 1) {
-            // Auto-skip broken track smoothly in radio mode
-            playNext(false);
+            advanceToNextTrack({ delta: 1, autoStart: true });
           } else {
             setErrorMessage('تعذر تحميل هذا المقطع الصوتي.');
             setPlaying(false);

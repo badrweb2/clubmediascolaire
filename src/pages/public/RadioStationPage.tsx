@@ -1,25 +1,22 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
-  Copy,
+  CheckCircle2,
   Disc3,
-  ListMusic,
   Pause,
   Play,
   Radio,
   Share2,
-  Shuffle,
-  SkipBack,
-  SkipForward,
-  Sparkles,
   Volume2,
   VolumeX,
   Wifi,
+  X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { useRadio } from '../../context/RadioContext.tsx';
 import { resolveRadioTheme } from '../../lib/radioThemes.ts';
+import { isSafeUrl, normalizeImageUrl } from '../../lib/mediaUtils.ts';
 import { isSettingEnabled } from '../../lib/settingsDefaults.ts';
 
 function formatSecs(sec: number): string {
@@ -29,10 +26,34 @@ function formatSecs(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function RadioStationPage() {
   const { settings, navigate, searchParams } = useApp();
   const {
-    queue,
     currentTrack,
     nextTrack,
     mode,
@@ -49,18 +70,33 @@ export function RadioStationPage() {
     errorMessage,
     gdriveFallbackUrl,
     togglePlay,
-    playTrackAt,
     playNext,
-    playPrev,
     switchMode,
-    reshuffleQueue,
     toggleMute,
     setVolume,
-    triggerStinger,
   } = useRadio();
 
-  const [copiedPage, setCopiedPage] = useState(false);
-  const [copiedFeed, setCopiedFeed] = useState(false);
+  const [shareDropdownOpen, setShareDropdownOpen] = useState(false);
+  const [radioLogoError, setRadioLogoError] = useState(false);
+  const shareBoxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!shareDropdownOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (shareBoxRef.current && !shareBoxRef.current.contains(e.target as Node)) {
+        setShareDropdownOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShareDropdownOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [shareDropdownOpen]);
 
   const isEmbedOnly = searchParams.get('embed') === '1';
   const theme = resolveRadioTheme(settings.radio_theme);
@@ -70,37 +106,29 @@ export function RadioStationPage() {
     settings.radio_station_subtitle || 'الإذاعة التربوية المستمرة — مدرسة الحسن الداخل';
   const tickerText = (settings.radio_ticker_text || '').trim();
   const isAnimatingBars = showVisualizer && playing && !inJingleTransition;
+  const resolvedRadioLogo = normalizeImageUrl(settings.radio_logo_url || '');
+  useEffect(() => {
+    setRadioLogoError(false);
+  }, [resolvedRadioLogo]);
+  const hasRadioLogo = Boolean(resolvedRadioLogo && isSafeUrl(resolvedRadioLogo) && !radioLogoError);
+  const shareUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/radio-bara3im-aljanoub`
+      : '/radio-bara3im-aljanoub';
 
   const handleCopyStationUrl = async () => {
-    try {
-      const shareUrl = `${window.location.origin}/radio-bara3im-aljanoub`;
-      await navigator.clipboard.writeText(shareUrl);
-      setCopiedPage(true);
-      setTimeout(() => setCopiedPage(false), 2000);
-    } catch {
-      // ignore clipboard errors
-    }
-  };
-
-  const handleCopyM3uUrl = async () => {
-    try {
-      const m3uUrl = `${window.location.origin}/api/public/radio.m3u`;
-      await navigator.clipboard.writeText(m3uUrl);
-      setCopiedFeed(true);
-      setTimeout(() => setCopiedFeed(false), 2000);
-    } catch {
-      // ignore
-    }
+    await copyTextSafe(shareUrl);
+    setShareDropdownOpen(true);
   };
 
   return (
     <div
       dir="rtl"
-      className={`min-h-screen flex flex-col justify-between py-6 px-4 sm:px-6 ${
+      className={`min-h-screen flex flex-col justify-center py-6 px-4 sm:px-6 ${
         theme.isDark ? 'bg-slate-950 text-white' : 'bg-slate-100 text-slate-900'
       }`}
     >
-      <div className="max-w-5xl w-full mx-auto space-y-6">
+      <div className="max-w-4xl w-full mx-auto space-y-6">
         {/* Top Clean Standalone Header (hidden when ?embed=1) */}
         {!isEmbedOnly && (
           <header className="flex flex-wrap items-center justify-between gap-3">
@@ -113,24 +141,57 @@ export function RadioStationPage() {
               <span>العودة إلى المنصة الرئيسية</span>
             </button>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleCopyM3uUrl}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${theme.controlBtn}`}
-              >
-                {copiedFeed ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedFeed ? 'تم نسخ رابط البث (M3U)' : 'نسخ رابط بث الصوتيات'}</span>
-              </button>
-
+            <div className="relative" ref={shareBoxRef}>
               <button
                 type="button"
                 onClick={handleCopyStationUrl}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${theme.pillActive}`}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors cursor-pointer ${theme.pillActive}`}
               >
-                {copiedPage ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
-                <span>{copiedPage ? 'تم نسخ رابط الإذاعة' : 'مشاركة رابط الإذاعة'}</span>
+                {shareDropdownOpen ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
+                <span>مشاركة رابط الإذاعة</span>
               </button>
+
+              {shareDropdownOpen && (
+                <div
+                  role="status"
+                  className="absolute left-0 top-full mt-2 w-80 rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl p-4 space-y-2.5 z-50 text-right"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 text-emerald-700 font-bold text-xs sm:text-sm">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>تم نسخ رابط الإذاعة بنجاح</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShareDropdownOpen(false)}
+                      aria-label="إغلاق نافذة التأكيد"
+                      className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    الرابط جاهز في الحافظة لمشاركته مباشرة عبر الشبكات الاجتماعية أو تضمينه في المواقع.
+                  </p>
+                  <input
+                    type="text"
+                    readOnly
+                    dir="ltr"
+                    value={shareUrl}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-700 text-left"
+                  />
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShareDropdownOpen(false)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 cursor-pointer"
+                    >
+                      حسناً، إغلاق
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </header>
         )}
@@ -139,12 +200,28 @@ export function RadioStationPage() {
         <section className={`rounded-3xl p-6 sm:p-8 space-y-6 ${theme.studioHero}`}>
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
             <div className="flex items-center gap-4">
-              <div className={`w-16 h-16 rounded-2xl flex items-center justify-center shrink-0 relative ${theme.accentBg}`}>
-                <Radio className={`w-8 h-8 ${theme.accentText}`} />
-                {(playing || liveActive) && (
-                  <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-rose-500 ring-2 ring-white animate-pulse" />
-                )}
-              </div>
+              {hasRadioLogo ? (
+                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white/95 p-1.5 border border-white/25 shadow-md flex items-center justify-center shrink-0 relative">
+                  <img
+                    key={resolvedRadioLogo}
+                    src={resolvedRadioLogo}
+                    alt={stationName}
+                    referrerPolicy="no-referrer"
+                    onError={() => setRadioLogoError(true)}
+                    className="w-full h-full object-contain rounded-xl"
+                  />
+                  {(playing || liveActive) && (
+                    <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-rose-500 ring-2 ring-white animate-pulse" />
+                  )}
+                </div>
+              ) : (
+                <div className={`w-16 h-16 rounded-2xl flex items-center justify-center shrink-0 relative ${theme.accentBg}`}>
+                  <Radio className={`w-8 h-8 ${theme.accentText}`} />
+                  {(playing || liveActive) && (
+                    <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-rose-500 ring-2 ring-white animate-pulse" />
+                  )}
+                </div>
+              )}
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className={`text-xs font-mono px-2.5 py-0.5 rounded-md ${theme.accentBg} ${theme.accentText}`}>
@@ -173,8 +250,8 @@ export function RadioStationPage() {
                   mode === 'archive' ? theme.pillActive : 'opacity-80 hover:opacity-100'
                 }`}
               >
-                <Shuffle className="w-4 h-4" />
-                <span>نظام الأرشيف العشوائي</span>
+                <Disc3 className="w-4 h-4" />
+                <span>نظام البث الإذاعي</span>
               </button>
               <button
                 type="button"
@@ -238,7 +315,7 @@ export function RadioStationPage() {
                       : mode === 'live'
                         ? hasLiveStream
                           ? `${stationName} — البث المباشر الحي`
-                          : 'لم يتم تفعيل رابط البث المباشر بعد — يرجى اختيار «نظام الأرشيف العشوائي»'
+                          : 'لم يتم تفعيل رابط البث المباشر بعد — يرجى اختيار «نظام البث الإذاعي»'
                         : loading
                           ? 'جاري تحميل مقاطع الإذاعة المدرسية...'
                           : currentTrack?.title || 'لا توجد مقاطع صوتية منشورة حالياً'}
@@ -267,7 +344,7 @@ export function RadioStationPage() {
                   onClick={() => playNext(true)}
                   className="text-[#1E40AF] hover:underline cursor-pointer"
                 >
-                  تخطي للمقطع التالي
+                  الانتقال للمقطع التالي
                 </button>
               </div>
               <iframe
@@ -282,18 +359,6 @@ export function RadioStationPage() {
           {/* Controls Row */}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-2.5">
-              {mode === 'archive' && (
-                <button
-                  type="button"
-                  onClick={playPrev}
-                  disabled={queue.length <= 1}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-40 ${theme.controlBtn}`}
-                >
-                  <SkipForward className="w-4 h-4" />
-                  <span>السابق</span>
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={togglePlay}
@@ -301,27 +366,6 @@ export function RadioStationPage() {
               >
                 {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
                 <span>{playing ? 'إيقاف مؤقت' : 'تشغيل الإذاعة الآن'}</span>
-              </button>
-
-              {mode === 'archive' && (
-                <button
-                  type="button"
-                  onClick={() => playNext(true)}
-                  disabled={queue.length <= 1}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-40 ${theme.controlBtn}`}
-                >
-                  <SkipBack className="w-4 h-4" />
-                  <span>مقطع عشوائي تالٍ</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={triggerStinger}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer ${theme.controlBtn}`}
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>فاصل إذاعي</span>
               </button>
             </div>
 
@@ -355,74 +399,6 @@ export function RadioStationPage() {
                   الفقرة القادمة: {nextTrack.title}
                 </span>
               )}
-            </div>
-          )}
-        </section>
-
-        {/* Archive Queue Browser */}
-        <section className={`rounded-3xl border p-6 space-y-4 ${theme.cardSurface} ${theme.cardBorder}`}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <ListMusic className="w-5 h-5 text-blue-500" />
-              <h2 className="font-display text-lg font-bold">
-                مقاطع البث الإذاعي ({queue.length})
-              </h2>
-            </div>
-
-            <button
-              type="button"
-              onClick={reshuffleQueue}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${theme.controlBtn}`}
-            >
-              <Shuffle className="w-3.5 h-3.5" />
-              <span>خلط القائمة عشوائياً</span>
-            </button>
-          </div>
-
-          {queue.length === 0 ? (
-            <div className="py-10 text-center text-sm opacity-75">
-              لا توجد مقاطع صوتية منشورة في محاور الإذاعة المدرسية أو Club Media حالياً.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {queue.map((track, idx) => {
-                const isActive = currentTrack?.key === track.key && mode === 'archive';
-                return (
-                  <button
-                    key={track.key}
-                    type="button"
-                    onClick={() => playTrackAt(track.key)}
-                    className={`flex items-center gap-3 p-3 rounded-2xl border text-right transition-colors cursor-pointer ${
-                      isActive
-                        ? 'border-blue-500 bg-blue-500/15'
-                        : 'border-current/10 hover:border-blue-400/50 hover:bg-current/5'
-                    }`}
-                  >
-                    <img
-                      src={track.thumbnailUrl}
-                      alt={track.title}
-                      referrerPolicy="no-referrer"
-                      className="w-12 h-12 rounded-xl object-cover shrink-0 border border-current/10"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-mono opacity-60">#{idx + 1}</span>
-                        <span className="text-sm font-bold truncate">{track.title}</span>
-                      </div>
-                      <div className="text-xs opacity-75 truncate mt-0.5">
-                        {track.categoryName} · {track.studentName}
-                      </div>
-                    </div>
-                    <div className="shrink-0 p-2 rounded-full bg-blue-600 text-white">
-                      {isActive && playing ? (
-                        <Pause className="w-3.5 h-3.5" />
-                      ) : (
-                        <Play className="w-3.5 h-3.5" />
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
             </div>
           )}
         </section>

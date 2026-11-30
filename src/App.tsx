@@ -187,19 +187,22 @@ function RouterView() {
   const pageBackgroundStyle = resolveBackgroundStyle(routeBgRaw);
   const backToTopEnabled = isSettingEnabled(settings.show_back_to_top);
   const radioEnabled = isSettingEnabled(settings.radio_enabled);
+  const isRadioPinnedOnHome =
+    pathname === '/' && settings.radio_pinned_below_announcement === '1';
+  const showBottomFloatingRadio = radioEnabled && !isRadioPinnedOnHome;
 
   return (
     <div
       style={pageBackgroundStyle}
       className={`min-h-screen flex flex-col bg-[#F8FAFC] transition-colors duration-300 ${
-        radioEnabled ? 'pb-24' : ''
+        showBottomFloatingRadio ? 'pb-24' : ''
       }`}
     >
       <VisitorHeader />
       <main className="flex-1">{publicContent}</main>
       <VisitorFooter />
 
-      {radioEnabled && <FloatingRadioPlayer />}
+      {showBottomFloatingRadio && <FloatingRadioPlayer variant="floating" />}
 
       {backToTopEnabled && showBackToTop && (
         <button
@@ -209,7 +212,7 @@ function RouterView() {
           title="العودة للأعلى"
           aria-label="العودة للأعلى"
           className={`fixed left-6 z-40 w-11 h-11 rounded-full text-white shadow-lg flex items-center justify-center transition-all duration-300 hover:scale-110 hover:shadow-xl active:scale-95 cursor-pointer ${
-            radioEnabled ? 'bottom-28' : 'bottom-6'
+            showBottomFloatingRadio ? 'bottom-28' : 'bottom-6'
           }`}
         >
           <ArrowUp className="w-5 h-5" />
