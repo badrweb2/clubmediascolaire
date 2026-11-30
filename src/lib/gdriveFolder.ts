@@ -1,0 +1,220 @@
+import { extractGoogleDriveInfo, isSafeUrl } from './mediaUtils.ts';
+
+export interface ResolvedDriveAudioEntry {
+  fileId: string;
+  title: string;
+  streamUrl: string;
+  originalUrl: string;
+}
+
+const NON_AUDIO_EXT_RE =
+  /\.(?:jpe?g|png|gif|webp|avif|svg|bmp|pdf|docx?|xlsx?|pptx?|txt|csv|zip|rar|7z|html?|json)$/i;
+
+export function extractGoogleDriveFolderId(rawUrl: string): string | null {
+  try {
+    const url = new URL(rawUrl.trim());
+    const host = url.hostname.replace(/^www\./, '').toLowerCase();
+    if (host !== 'drive.google.com') return null;
+
+    const folderMatch = url.pathname.match(/\/folders\/([a-zA-Z0-9_-]{10,})/);
+    if (folderMatch) return folderMatch[1];
+
+    if (url.pathname === '/folderview' || url.pathname === '/open') {
+      const id = url.searchParams.get('id');
+      if (id && /^[a-zA-Z0-9_-]{10,}$/.test(id)) return id;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function parseMultiUrlInput(raw: string | undefined): string[] {
+  if (!raw || typeof raw !== 'string') return [];
+  return raw
+    .split(/[\r\n;]+|,(?=\s*(?:https?:\/\/|\/api\/))/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+export function isValidMultiUrlInput(raw: string | undefined): boolean {
+  const entries = parseMultiUrlInput(raw);
+  return entries.every((entry) => isSafeUrl(entry));
+}
+
+export function buildGdriveAudioProxyUrl(fileId: string): string {
+  return `/api/public/gdrive-audio/${encodeURIComponent(fileId)}`;
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#x27;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripTags(html: string): string {
+  return decodeHtmlEntities(html.replace(/<[^>]+>/g, ' '));
+}
+
+export function parseGoogleDriveEmbeddedFolderHtml(html: string): ResolvedDriveAudioEntry[] {
+  const results: ResolvedDriveAudioEntry[] = [];
+  const seenIds = new Set<string>();
+
+  // Strategy 1: Parse flip-entry blocks from drive.google.com/embeddedfolderview
+  const entryRegex = /id="entry-([a-zA-Z0-9_-]{10,})"([\s\S]*?)(?=<div[^>]+id="entry-|<\/body>|$)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = entryRegex.exec(html)) !== null) {
+    const fileId = match[1];
+    const block = match[2] || '';
+    if (seenIds.has(fileId)) continue;
+    if (/\/drive\/(?:u\/\d+\/)?folders\//i.test(block) || /folder\.png|ic_folder/i.test(block)) {
+      continue;
+    }
+
+    const titleMatch = block.match(/class="flip-entry-title"[^>]*>([\s\S]*?)<\/div>/i);
+    const rawTitle = titleMatch ? stripTags(titleMatch[1]) : '';
+    if (rawTitle && NON_AUDIO_EXT_RE.test(rawTitle)) {
+      continue;
+    }
+
+    seenIds.add(fileId);
+    results.push({
+      fileId,
+      title: rawTitle ? rawTitle.replace(/\.[a-z0-9]{2,5}$/i, '') : `ملف صوتي (${fileId.slice(0, 6)})`,
+      streamUrl: buildGdriveAudioProxyUrl(fileId),
+      originalUrl: `https://drive.google.com/file/d/${fileId}/view`,
+    });
+  }
+
+  // Strategy 2: Fallback direct /file/d/ID links if Drive changes markup
+  if (results.length === 0) {
+    const linkRegex = /href="https:\/\/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,})[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
+    while ((match = linkRegex.exec(html)) !== null) {
+      const fileId = match[1];
+      if (seenIds.has(fileId)) continue;
+      const rawTitle = stripTags(match[2] || '');
+      if (rawTitle && NON_AUDIO_EXT_RE.test(rawTitle)) continue;
+
+      seenIds.add(fileId);
+      results.push({
+        fileId,
+        title: rawTitle ? rawTitle.replace(/\.[a-z0-9]{2,5}$/i, '') : `ملف صوتي (${fileId.slice(0, 6)})`,
+        streamUrl: buildGdriveAudioProxyUrl(fileId),
+        originalUrl: `https://drive.google.com/file/d/${fileId}/view`,
+      });
+    }
+  }
+
+  return results;
+}
+
+export async function fetchGoogleDriveFolderAudioFiles(
+  folderId: string
+): Promise<ResolvedDriveAudioEntry[]> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
+  try {
+    const targetUrl = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`;
+    const res = await fetch(targetUrl, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml',
+      },
+    });
+    if (!res.ok) return [];
+    const html = await res.text();
+    return parseGoogleDriveEmbeddedFolderHtml(html);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+function titleFromDirectAudioUrl(rawUrl: string, fallbackPrefix: string, index: number): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const lastSeg = parsed.pathname.split('/').filter(Boolean).pop() || '';
+    const decoded = decodeURIComponent(lastSeg).replace(/\.[a-z0-9]{2,5}$/i, '').trim();
+    if (decoded && decoded.length >= 2) return decoded;
+  } catch {
+    // ignore
+  }
+  return `${fallbackPrefix} ${index + 1}`;
+}
+
+export async function resolveMultiAudioSourceEntries(
+  rawInput: string | undefined,
+  fallbackPrefix: string
+): Promise<Array<{ id: string; title: string; streamUrl: string; gdriveFileId: string | null; originalUrl: string }>> {
+  const urls = parseMultiUrlInput(rawInput);
+  if (urls.length === 0) return [];
+
+  const resolved: Array<{
+    id: string;
+    title: string;
+    streamUrl: string;
+    gdriveFileId: string | null;
+    originalUrl: string;
+  }> = [];
+  const seenStreams = new Set<string>();
+
+  for (let idx = 0; idx < urls.length; idx++) {
+    const url = urls[idx];
+    if (!isSafeUrl(url)) continue;
+
+    const folderId = extractGoogleDriveFolderId(url);
+    if (folderId) {
+      const folderItems = await fetchGoogleDriveFolderAudioFiles(folderId);
+      for (const item of folderItems) {
+        if (seenStreams.has(item.streamUrl)) continue;
+        seenStreams.add(item.streamUrl);
+        resolved.push({
+          id: `gdrive-${item.fileId}`,
+          title: item.title,
+          streamUrl: item.streamUrl,
+          gdriveFileId: item.fileId,
+          originalUrl: item.originalUrl,
+        });
+      }
+      continue;
+    }
+
+    const driveFile = extractGoogleDriveInfo(url);
+    if (driveFile && driveFile.kind === 'file') {
+      const proxyUrl = buildGdriveAudioProxyUrl(driveFile.fileId);
+      if (seenStreams.has(proxyUrl)) continue;
+      seenStreams.add(proxyUrl);
+      resolved.push({
+        id: `gdrive-${driveFile.fileId}`,
+        title: `${fallbackPrefix} ${resolved.length + 1}`,
+        streamUrl: proxyUrl,
+        gdriveFileId: driveFile.fileId,
+        originalUrl: url,
+      });
+      continue;
+    }
+
+    if (!seenStreams.has(url)) {
+      seenStreams.add(url);
+      resolved.push({
+        id: `direct-${idx + 1}`,
+        title: titleFromDirectAudioUrl(url, fallbackPrefix, resolved.length),
+        streamUrl: url,
+        gdriveFileId: null,
+        originalUrl: url,
+      });
+    }
+  }
+
+  return resolved;
+}
