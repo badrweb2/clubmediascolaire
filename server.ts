@@ -32,11 +32,19 @@ import {
 } from './server/security.ts';
 import type { AdminRequest } from './server/security.ts';
 import { isSafeUrl, normalizeImageUrl, parseMediaUrlClient } from './src/lib/mediaUtils.ts';
-import { isValidMultiUrlInput, parseMultiUrlInput } from './src/lib/gdriveFolder.ts';
+import {
+  isValidMultiUrlInput,
+  parseMultiUrlInput,
+  resolveMultiAudioSourceEntries,
+} from './src/lib/gdriveFolder.ts';
 import {
   ALL_ADMIN_PERMISSIONS,
   SETTING_KEYS,
   VALID_ANNOUNCEMENT_SPEEDS,
+  VALID_EVENTS_CARD_RADII,
+  VALID_EVENTS_CARD_SHADOWS,
+  VALID_EVENTS_CARD_THEMES,
+  VALID_EVENTS_FONT_SIZES,
   VALID_EVENTS_PLACEMENTS,
   VALID_EVENTS_STYLES,
   VALID_GALLERY_LAYOUT_MODES,
@@ -200,7 +208,7 @@ app.get('/api/samples/:filename', (req, res) => {
 });
 
 // ---------- Public Visitor Endpoints (Published Content Only) ----------
-app.get('/api/public/bootstrap', (_req, res) => {
+app.get('/api/public/bootstrap', async (_req, res) => {
   const settings = getSettings();
   const categories = getCategoriesWithCounts(true);
 
@@ -267,11 +275,17 @@ app.get('/api/public/bootstrap', (_req, res) => {
     : [];
 
   const siteStats = getPublicSiteStats();
+  const globalAudioIntros = (settings.global_audio_intro_url || '').trim()
+    ? await resolveMultiAudioSourceEntries(settings.global_audio_intro_url, 'مقدمة صوتية')
+        .then((entries) => entries.map((e) => e.streamUrl).filter(Boolean))
+        .catch(() => [])
+    : [];
 
   res.json({
     settings,
     categories,
     siteStats,
+    globalAudioIntros,
     sections: {
       latest,
       mostViewed,
@@ -334,6 +348,7 @@ app.get('/api/public/radio', async (_req, res) => {
       ticker: settings.radio_ticker_text,
       theme: settings.radio_theme,
       logo_url: settings.radio_logo_url,
+      on_air_image_url: settings.radio_on_air_image_url || '',
       live_stream_url: settings.radio_live_stream_url,
       live_active: isSettingEnabled(settings.radio_live_active),
       jingle_url: settings.radio_jingle_url,
@@ -1763,7 +1778,13 @@ app.put('/api/admin/settings', requirePermission('manage_settings'), (req, res) 
     const val = req.body?.[key];
     if (typeof val === 'string') {
       let trimmed = val.trim();
-      if ((key === 'hero_cover_url' || key === 'logo_url' || key === 'radio_logo_url') && trimmed) {
+      if (
+        (key === 'hero_cover_url' ||
+          key === 'logo_url' ||
+          key === 'radio_logo_url' ||
+          key === 'radio_on_air_image_url') &&
+        trimmed
+      ) {
         if (!isSafeUrl(trimmed)) {
           res.status(400).json({ error: `الرابط المدخل للحقل ${key} غير صالح.` });
           return;
@@ -1923,7 +1944,12 @@ app.put('/api/admin/settings', requirePermission('manage_settings'), (req, res) 
           return;
         }
       }
-      if ((key === 'radio_jingle_url' || key === 'radio_gdrive_audio_url') && trimmed) {
+      if (
+        (key === 'radio_jingle_url' ||
+          key === 'radio_gdrive_audio_url' ||
+          key === 'global_audio_intro_url') &&
+        trimmed
+      ) {
         if (!isValidMultiUrlInput(trimmed)) {
           res.status(400).json({
             error: `أحد الروابط المدخلة للحقل ${key} غير صالح (يجب أن تبدأ الروابط بـ https:// أو http://).`,
@@ -1996,6 +2022,26 @@ app.put('/api/admin/settings', requirePermission('manage_settings'), (req, res) 
       if (key === 'events_placement') {
         if (!VALID_EVENTS_PLACEMENTS.includes(trimmed as (typeof VALID_EVENTS_PLACEMENTS)[number])) {
           trimmed = 'home_top';
+        }
+      }
+      if (key === 'events_font_size') {
+        if (!VALID_EVENTS_FONT_SIZES.includes(trimmed as (typeof VALID_EVENTS_FONT_SIZES)[number])) {
+          trimmed = 'normal';
+        }
+      }
+      if (key === 'events_card_theme') {
+        if (!VALID_EVENTS_CARD_THEMES.includes(trimmed as (typeof VALID_EVENTS_CARD_THEMES)[number])) {
+          trimmed = 'royal-blue';
+        }
+      }
+      if (key === 'events_card_radius') {
+        if (!VALID_EVENTS_CARD_RADII.includes(trimmed as (typeof VALID_EVENTS_CARD_RADII)[number])) {
+          trimmed = 'soft';
+        }
+      }
+      if (key === 'events_card_shadow') {
+        if (!VALID_EVENTS_CARD_SHADOWS.includes(trimmed as (typeof VALID_EVENTS_CARD_SHADOWS)[number])) {
+          trimmed = 'soft';
         }
       }
       if (key === 'radio_requests_placement') {

@@ -27,6 +27,7 @@ interface AppContextValue {
   settings: PlatformSettings;
   categories: Category[];
   siteStats: PublicSiteStats;
+  globalAudioIntros: string[];
   refreshPublicBootstrap: () => Promise<void>;
   auth: AuthState;
   token: string | null;
@@ -80,6 +81,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<PlatformSettings>(DEFAULT_PLATFORM_SETTINGS);
   const [categories, setCategories] = useState<Category[]>([]);
   const [siteStats, setSiteStats] = useState<PublicSiteStats>(DEFAULT_SITE_STATS);
+  const [globalAudioIntros, setGlobalAudioIntros] = useState<string[]>([]);
   const [token, setToken] = useState<string | null>(null);
   const [auth, setAuth] = useState<AuthState>({
     needsSetup: false,
@@ -188,10 +190,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         settings?: PlatformSettings;
         categories?: Category[];
         siteStats?: PublicSiteStats;
+        globalAudioIntros?: string[];
       };
       if (data.settings) setSettings(data.settings);
       if (data.categories) setCategories(data.categories);
       if (data.siteStats) setSiteStats(data.siteStats);
+      if (Array.isArray(data.globalAudioIntros)) setGlobalAudioIntros(data.globalAudioIntros);
     } catch {
       // ignore transient network errors
     }
@@ -330,6 +334,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         settings,
         categories,
         siteStats,
+        globalAudioIntros,
         refreshPublicBootstrap,
         auth,
         token,

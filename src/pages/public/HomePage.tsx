@@ -33,6 +33,10 @@ import {
 import { resolveBackgroundStyle, resolveCardRadiusClass } from '../../lib/themePresets.ts';
 import type {
   Category,
+  EventsCardRadius,
+  EventsCardShadow,
+  EventsCardThemeId,
+  EventsFontSize,
   EventsStyle,
   HonorRollEntry,
   HonorRollStyle,
@@ -179,6 +183,10 @@ export function HomePage() {
   const eventsPlacement = settings.events_placement || 'home_top';
   const eventsTitle = settings.events_title || 'تقويم الأنشطة والفعاليات القادمة';
   const eventsStyle = (settings.events_style as EventsStyle) || 'banner';
+  const eventsFontSize = (settings.events_font_size as EventsFontSize) || 'normal';
+  const eventsCardTheme = (settings.events_card_theme as EventsCardThemeId) || 'royal-blue';
+  const eventsCardRadius = (settings.events_card_radius as EventsCardRadius) || 'soft';
+  const eventsCardShadow = (settings.events_card_shadow as EventsCardShadow) || 'soft';
   const honorTitle = settings.honor_roll_title || 'لوحة الشرف — التلاميذ المبدعون';
   const honorStyle = (settings.honor_roll_style as HonorRollStyle) || 'podium';
   const honorShowStats = settings.honor_roll_show_stats !== '0';
@@ -540,6 +548,10 @@ export function HomePage() {
             title={eventsTitle}
             events={eventsCalendarItems}
             styleMode={eventsStyle}
+            fontSize={eventsFontSize}
+            cardTheme={eventsCardTheme}
+            cardRadius={eventsCardRadius}
+            cardShadow={eventsCardShadow}
             showStandaloneLink
           />
         </section>
@@ -873,6 +885,10 @@ export function HomePage() {
             title={eventsTitle}
             events={eventsCalendarItems}
             styleMode={eventsStyle}
+            fontSize={eventsFontSize}
+            cardTheme={eventsCardTheme}
+            cardRadius={eventsCardRadius}
+            cardShadow={eventsCardShadow}
             showStandaloneLink
           />
         </section>

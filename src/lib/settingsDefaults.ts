@@ -1,6 +1,10 @@
 import type {
   AnnouncementSpeed,
   CustomNavItem,
+  EventsCardRadius,
+  EventsCardShadow,
+  EventsCardThemeId,
+  EventsFontSize,
   EventsPlacement,
   EventsStyle,
   FaqItem,
@@ -212,6 +216,69 @@ export const VALID_HONOR_ROLL_STYLES: HonorRollStyle[] = ['cards', 'podium', 'ta
 export const VALID_HONOR_ROLL_PLACEMENTS: HonorRollPlacement[] = ['both', 'home_top', 'home_bottom', 'page_only'];
 export const VALID_EVENTS_STYLES: EventsStyle[] = ['banner', 'cards', 'timeline'];
 export const VALID_EVENTS_PLACEMENTS: EventsPlacement[] = ['both', 'home_top', 'home_bottom', 'page_only'];
+export const VALID_EVENTS_FONT_SIZES: EventsFontSize[] = ['small', 'normal', 'large', 'xlarge'];
+export const VALID_EVENTS_CARD_THEMES: EventsCardThemeId[] = [
+  'royal-blue',
+  'emerald-campus',
+  'amber-gold',
+  'violet-creative',
+  'rose-festival',
+  'slate-minimal',
+  'light-clean',
+];
+export const VALID_EVENTS_CARD_RADII: EventsCardRadius[] = ['sharp', 'rounded', 'soft'];
+export const VALID_EVENTS_CARD_SHADOWS: EventsCardShadow[] = ['flat', 'soft', 'elevated'];
+
+export const EVENTS_CARD_THEME_OPTIONS: Array<{
+  id: EventsCardThemeId;
+  label: string;
+  description: string;
+  swatch: [string, string, string];
+}> = [
+  {
+    id: 'royal-blue',
+    label: 'الأزرق الملكي (الافتراضي)',
+    description: 'تدرج أزرق داكن متباين مع لمسات ذهبية بارزة',
+    swatch: ['#0F172A', '#1D4ED8', '#F59E0B'],
+  },
+  {
+    id: 'emerald-campus',
+    label: 'الواحة الزمردية التربوية',
+    description: 'أخضر تربوي مشرق يعكس حيوية الأندية البيئية والعلمية',
+    swatch: ['#064E3B', '#059669', '#FDE68A'],
+  },
+  {
+    id: 'amber-gold',
+    label: 'العنبر والذهب المشرق',
+    description: 'ألوان دافئة جاذبة تبرز مواعيد المسابقات والاحتفالات',
+    swatch: ['#78350F', '#D97706', '#FEF3C7'],
+  },
+  {
+    id: 'violet-creative',
+    label: 'البنفسجي الإبداعي',
+    description: 'طابع فني عصري يناسب التظاهرات الثقافية والفنية',
+    swatch: ['#3B0764', '#7C3AED', '#DDD6FE'],
+  },
+  {
+    id: 'rose-festival',
+    label: 'الوردي الاحتفالي',
+    description: 'ألوان احتفالية حيوية للأيام المفتوحة والمسرح المدرسي',
+    swatch: ['#881337', '#E11D48', '#FFE4E6'],
+  },
+  {
+    id: 'slate-minimal',
+    label: 'الرصاصي الأكاديمي الوقور',
+    description: 'تصميم هادئ ورصين بإحساس المؤسسات التعليمية الكبرى',
+    swatch: ['#0F172A', '#334155', '#E2E8F0'],
+  },
+  {
+    id: 'light-clean',
+    label: 'الأبيض النقي المشرق',
+    description: 'بطاقات بيضاء خفيفة ومتناسقة مع أي خلفية للمنصة',
+    swatch: ['#FFFFFF', '#EFF6FF', '#1E40AF'],
+  },
+];
+
 export const VALID_RADIO_REQUESTS_PLACEMENTS: RadioRequestsPlacement[] = [
   'radio_bottom',
   'radio_side',
@@ -418,6 +485,10 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   events_title: 'تقويم الأنشطة والفعاليات القادمة',
   events_placement: 'home_top',
   events_style: 'banner',
+  events_font_size: 'normal',
+  events_card_theme: 'royal-blue',
+  events_card_radius: 'soft',
+  events_card_shadow: 'soft',
   events_calendar_json: JSON.stringify(DEFAULT_EVENTS_CALENDAR),
   radio_enabled: '1',
   radio_station_name: 'إذاعة براعم الجنوب',
@@ -435,6 +506,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   radio_gdrive_audio_url: '',
   radio_pinned_below_announcement: '0',
   radio_logo_url: '',
+  radio_on_air_image_url: '',
   radio_effects_enabled: '1',
   radio_shuffle_enabled: '1',
   radio_show_visualizer: '1',
@@ -455,6 +527,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   gallery_layout_mode: 'grid',
   gallery_click_zoom: '1',
   gallery_show_captions: '1',
+  global_audio_intro_url: '',
 };
 
 export const ALL_ADMIN_PERMISSIONS = [
@@ -510,6 +583,7 @@ const EXPLICIT_EMPTY_ALLOWED_PREFIXES = [
   'events_',
   'privacy_',
   'home_section_',
+  'global_audio_',
 ];
 
 export function mergePlatformSettings(rawMap: Record<string, string | undefined>): PlatformSettings {

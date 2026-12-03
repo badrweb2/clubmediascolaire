@@ -27,6 +27,7 @@ import {
   isSafeUrl,
   normalizeImageUrl,
 } from '../lib/mediaUtils.ts';
+import { extractGoogleDriveFolderId, parseMultiUrlInput } from '../lib/gdriveFolder.ts';
 import { isSettingEnabled, VALID_GALLERY_LAYOUT_MODES } from '../lib/settingsDefaults.ts';
 
 interface MediaPlayerProps {
@@ -78,10 +79,35 @@ export function AudioRadioPlayer({
   thumbnailUrl?: string;
   compact?: boolean;
 }) {
+  const { settings, globalAudioIntros } = useApp();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const autoContinueRef = useRef(false);
 
-  const resolvedIntro = resolvePlayableAudioSource(introSrc || '');
+  const explicitIntro = (introSrc || '').trim();
+  const globalCandidateUrls = React.useMemo(() => {
+    if (explicitIntro) return [explicitIntro];
+    if (globalAudioIntros.length > 0) return globalAudioIntros;
+    return parseMultiUrlInput(settings.global_audio_intro_url || '').filter(
+      (u) => !extractGoogleDriveFolderId(u)
+    );
+  }, [explicitIntro, globalAudioIntros, settings.global_audio_intro_url]);
+
+  const [pickedIntroUrl, setPickedIntroUrl] = useState<string>(() => {
+    if (globalCandidateUrls.length === 0) return '';
+    return globalCandidateUrls[Math.floor(Math.random() * globalCandidateUrls.length)] || '';
+  });
+
+  useEffect(() => {
+    if (globalCandidateUrls.length === 0) {
+      setPickedIntroUrl('');
+      return;
+    }
+    const nextPick =
+      globalCandidateUrls[Math.floor(Math.random() * globalCandidateUrls.length)] || '';
+    setPickedIntroUrl(nextPick);
+  }, [src, explicitIntro, globalCandidateUrls]);
+
+  const resolvedIntro = resolvePlayableAudioSource(explicitIntro || pickedIntroUrl);
   const resolvedMain = resolvePlayableAudioSource(src);
   const hasIntro = Boolean(resolvedIntro.src);
 
@@ -107,7 +133,7 @@ export function AudioRadioPlayer({
     setDuration(0);
     setError(false);
     setUseDriveIframeFallback(false);
-  }, [src, introSrc, hasIntro]);
+  }, [src, explicitIntro, hasIntro]);
 
   useEffect(() => {
     setThumbError(false);
@@ -181,6 +207,11 @@ export function AudioRadioPlayer({
     }
     setPlaying(false);
     if (hasIntro) {
+      if (!explicitIntro && globalCandidateUrls.length > 1) {
+        setPickedIntroUrl(
+          globalCandidateUrls[Math.floor(Math.random() * globalCandidateUrls.length)] || ''
+        );
+      }
       setPhase('intro');
       setCurrentTime(0);
     }
@@ -933,6 +964,7 @@ export function MediaPlayer({
   compact = false,
   isAdminPreview = false,
 }: MediaPlayerProps) {
+  const { settings, globalAudioIntros } = useApp();
   const [fullscreenDoc, setFullscreenDoc] = useState(false);
   const [videoError, setVideoError] = useState(false);
 
@@ -1053,11 +1085,17 @@ export function MediaPlayer({
     // 3. Audio with unified intro + Google Drive proxy playback (one single player for user)
     if (contentType === 'audio') {
       const cleanIntro = (introAudioUrl || '').trim();
+      const hasGlobalIntro =
+        globalAudioIntros.length > 0 ||
+        parseMultiUrlInput(settings.global_audio_intro_url || '').some(
+          (u) => !extractGoogleDriveFolderId(u)
+        );
       const driveInfo = extractGoogleDriveInfo(originalUrl || safeEmbed);
       if (
         sourceMethod !== 'gdrive' ||
         (driveInfo !== null && driveInfo.kind === 'file') ||
-        Boolean(cleanIntro)
+        Boolean(cleanIntro) ||
+        hasGlobalIntro
       ) {
         const audioSrcCandidate =
           driveInfo && driveInfo.kind === 'file'

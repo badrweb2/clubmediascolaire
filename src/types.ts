@@ -176,6 +176,10 @@ export interface PlatformSettings {
   events_title: string;
   events_placement: string;
   events_style: string;
+  events_font_size: string;
+  events_card_theme: string;
+  events_card_radius: string;
+  events_card_shadow: string;
   events_calendar_json: string;
   // Floating & Standalone Dual-Mode Radio Station
   radio_enabled: string;
@@ -193,6 +197,7 @@ export interface PlatformSettings {
   radio_gdrive_audio_url: string;
   radio_pinned_below_announcement: string;
   radio_logo_url: string;
+  radio_on_air_image_url: string;
   radio_effects_enabled: string;
   radio_shuffle_enabled: string;
   radio_show_visualizer: string;
@@ -215,6 +220,8 @@ export interface PlatformSettings {
   gallery_layout_mode: string;
   gallery_click_zoom: string;
   gallery_show_captions: string;
+  // Global platform-wide audio intro URL / Google Drive folder
+  global_audio_intro_url: string;
 }
 
 export type AnnouncementSpeed = 'slow' | 'normal' | 'fast';
@@ -222,6 +229,17 @@ export type HonorRollStyle = 'cards' | 'podium' | 'table';
 export type HonorRollPlacement = 'both' | 'home_top' | 'home_bottom' | 'page_only';
 export type EventsStyle = 'banner' | 'cards' | 'timeline';
 export type EventsPlacement = 'both' | 'home_top' | 'home_bottom' | 'page_only';
+export type EventsFontSize = 'small' | 'normal' | 'large' | 'xlarge';
+export type EventsCardThemeId =
+  | 'royal-blue'
+  | 'emerald-campus'
+  | 'amber-gold'
+  | 'violet-creative'
+  | 'rose-festival'
+  | 'slate-minimal'
+  | 'light-clean';
+export type EventsCardRadius = 'sharp' | 'rounded' | 'soft';
+export type EventsCardShadow = 'flat' | 'soft' | 'elevated';
 export type RadioRequestsPlacement = 'radio_bottom' | 'radio_side' | 'floating_btn' | 'both';
 export type RadioRequestsStyle = 'card' | 'compact' | 'glass';
 export type RadioSchedulePlacement = 'below_player' | 'side_panel' | 'collapsible';

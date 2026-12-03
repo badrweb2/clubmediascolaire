@@ -1,6 +1,12 @@
 import React, { useMemo } from 'react';
 import { ArrowRight } from 'lucide-react';
-import type { EventsStyle } from '../../types.ts';
+import type {
+  EventsCardRadius,
+  EventsCardShadow,
+  EventsCardThemeId,
+  EventsFontSize,
+  EventsStyle,
+} from '../../types.ts';
 import { parseEventsCalendarJson } from '../../lib/settingsDefaults.ts';
 import { useApp } from '../../context/AppContext.tsx';
 import { EventsCountdownSection } from '../../components/EventsCountdownSection.tsx';
@@ -29,6 +35,10 @@ export function EventsPage() {
           title={settings.events_title || 'تقويم الأنشطة والفعاليات القادمة'}
           events={events}
           styleMode={(settings.events_style as EventsStyle) || 'cards'}
+          fontSize={(settings.events_font_size as EventsFontSize) || 'normal'}
+          cardTheme={(settings.events_card_theme as EventsCardThemeId) || 'royal-blue'}
+          cardRadius={(settings.events_card_radius as EventsCardRadius) || 'soft'}
+          cardShadow={(settings.events_card_shadow as EventsCardShadow) || 'soft'}
           showStandaloneLink={false}
         />
       ) : (

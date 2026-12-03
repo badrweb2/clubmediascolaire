@@ -714,7 +714,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
                       className="w-full px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 text-left focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
                     />
                     <p className="text-[11px] text-slate-600 leading-relaxed">
-                      تُشغَّل المقدمة الصوتية تلقائياً أولاً ثم يتبعها الملف الصوتي الرئيسي مباشرة، ويظهر للزائر في مشغل صوتي واحد مدمج.
+                      تُشغَّل المقدمة الصوتية تلقائياً أولاً ثم يتبعها الملف الصوتي الرئيسي مباشرة، ويظهر للزائر في مشغل صوتي واحد مدمج. وإذا تُرك فارغاً فسيتم تشغيل المقدمة الصوتية العامة المضبوطة في الإعدادات تلقائياً إن وُجدت.
                     </p>
                   </div>
                 )}

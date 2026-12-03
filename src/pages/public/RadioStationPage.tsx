@@ -91,6 +91,7 @@ export function RadioStationPage() {
 
   const [shareDropdownOpen, setShareDropdownOpen] = useState(false);
   const [radioLogoError, setRadioLogoError] = useState(false);
+  const [onAirImgError, setOnAirImgError] = useState(false);
   const [scheduleCollapsed, setScheduleCollapsed] = useState(true);
   const [floatingRequestOpen, setFloatingRequestOpen] = useState(false);
   const shareBoxRef = useRef<HTMLDivElement | null>(null);
@@ -143,6 +144,12 @@ export function RadioStationPage() {
     setRadioLogoError(false);
   }, [resolvedRadioLogo]);
   const hasRadioLogo = Boolean(resolvedRadioLogo && isSafeUrl(resolvedRadioLogo) && !radioLogoError);
+
+  const resolvedOnAirImage = normalizeImageUrl(settings.radio_on_air_image_url || '');
+  useEffect(() => {
+    setOnAirImgError(false);
+  }, [resolvedOnAirImage]);
+  const hasOnAirImage = Boolean(resolvedOnAirImage && isSafeUrl(resolvedOnAirImage) && !onAirImgError);
   const shareUrl =
     typeof window !== 'undefined'
       ? `${window.location.origin}/radio-bara3im-aljanoub`
@@ -424,7 +431,16 @@ export function RadioStationPage() {
             {/* Now Playing Box */}
             <div className="rounded-2xl bg-black/15 border border-current/10 p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-4 min-w-0">
-                {mode === 'archive' && currentTrack?.thumbnailUrl ? (
+                {hasOnAirImage ? (
+                  <img
+                    key={resolvedOnAirImage}
+                    src={resolvedOnAirImage}
+                    alt={stationName}
+                    referrerPolicy="no-referrer"
+                    onError={() => setOnAirImgError(true)}
+                    className="w-20 h-20 rounded-xl object-cover border border-white/20 shadow-sm shrink-0"
+                  />
+                ) : mode === 'archive' && currentTrack?.thumbnailUrl ? (
                   <img
                     src={currentTrack.thumbnailUrl}
                     alt={currentTrack.title}

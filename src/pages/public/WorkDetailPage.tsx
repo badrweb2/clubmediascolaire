@@ -224,14 +224,14 @@ export function WorkDetailPage({ workId }: { workId: number }) {
             onClick={handleCheer}
             disabled={liked || liking}
             aria-label="تشجيع صاحب الإنتاج"
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg border text-sm font-semibold transition-all cursor-pointer disabled:cursor-default ${
+            title={liked ? 'تم التشجيع' : 'تشجيع صاحب الإنتاج'}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-sm font-semibold transition-all cursor-pointer disabled:cursor-default ${
               liked
                 ? 'bg-rose-50 border-rose-200 text-rose-700'
                 : 'bg-white border-slate-200 text-slate-700 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700'
             }`}
           >
             <Heart className={`w-4 h-4 ${liked ? 'fill-rose-500 text-rose-500' : ''}`} />
-            <span>{liked ? 'تم التشجيع' : 'تشجيع وتصفيق'}</span>
             <span className="font-mono tabular-nums px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-xs">
               {item.likes_count || 0}
             </span>

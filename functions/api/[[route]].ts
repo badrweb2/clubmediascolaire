@@ -11,6 +11,10 @@ import {
   DEFAULT_PLATFORM_SETTINGS,
   SETTING_KEYS,
   VALID_ANNOUNCEMENT_SPEEDS,
+  VALID_EVENTS_CARD_RADII,
+  VALID_EVENTS_CARD_SHADOWS,
+  VALID_EVENTS_CARD_THEMES,
+  VALID_EVENTS_FONT_SIZES,
   VALID_EVENTS_PLACEMENTS,
   VALID_EVENTS_STYLES,
   VALID_GALLERY_LAYOUT_MODES,
@@ -31,7 +35,11 @@ import {
   parseEventsCalendarJson,
   parseRadioScheduleJson,
 } from '../../src/lib/settingsDefaults.ts';
-import { isValidMultiUrlInput, parseMultiUrlInput } from '../../src/lib/gdriveFolder.ts';
+import {
+  isValidMultiUrlInput,
+  parseMultiUrlInput,
+  resolveMultiAudioSourceEntries,
+} from '../../src/lib/gdriveFolder.ts';
 import {
   assemblePublicRadioTracks,
   buildRadioM3uPlaylist,
@@ -1679,7 +1687,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
     const videoFilter = buildCategoryFilterSqlD1(videoIds);
     const projectFilter = buildCategoryFilterSqlD1(projectIds);
 
-    const [radioCorner, artCorner, videoCorner, projectCorner] = await Promise.all([
+    const [radioCorner, artCorner, videoCorner, projectCorner, globalAudioIntros] = await Promise.all([
       radioIds.length
         ? queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${radioFilter.sql}`, radioFilter.params, CUSTOM_WORK_ORDER_SQL, 8)
         : Promise.resolve([]),
@@ -1692,12 +1700,18 @@ export async function onRequest(context: EventContext): Promise<Response> {
       projectIds.length
         ? queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${projectFilter.sql}`, projectFilter.params, CUSTOM_WORK_ORDER_SQL, 8)
         : Promise.resolve([]),
+      (settings.global_audio_intro_url || '').trim()
+        ? resolveMultiAudioSourceEntries(settings.global_audio_intro_url, 'مقدمة صوتية')
+            .then((entries) => entries.map((e) => e.streamUrl).filter(Boolean))
+            .catch(() => [])
+        : Promise.resolve([]),
     ]);
 
     return jsonResponse({
       settings,
       categories,
       siteStats,
+      globalAudioIntros,
       sections: { latest, mostViewed, featured, radioCorner, artCorner, videoCorner, projectCorner },
     });
   }
@@ -1759,6 +1773,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
         ticker: settings.radio_ticker_text,
         theme: settings.radio_theme,
         logo_url: settings.radio_logo_url,
+        on_air_image_url: settings.radio_on_air_image_url || '',
         live_stream_url: settings.radio_live_stream_url,
         live_active: isSettingEnabled(settings.radio_live_active),
         jingle_url: settings.radio_jingle_url,
@@ -2852,7 +2867,13 @@ export async function onRequest(context: EventContext): Promise<Response> {
           const val = body[k];
           if (typeof val === 'string') {
             let trimmed = val.trim();
-            if ((k === 'hero_cover_url' || k === 'logo_url' || k === 'radio_logo_url') && trimmed) {
+            if (
+              (k === 'hero_cover_url' ||
+                k === 'logo_url' ||
+                k === 'radio_logo_url' ||
+                k === 'radio_on_air_image_url') &&
+              trimmed
+            ) {
               if (!isSafeUrl(trimmed)) {
                 return jsonResponse({ error: `الرابط المدخل للحقل ${k} غير صالح.` }, 400);
               }
@@ -3011,7 +3032,12 @@ export async function onRequest(context: EventContext): Promise<Response> {
                 );
               }
             }
-            if ((k === 'radio_jingle_url' || k === 'radio_gdrive_audio_url') && trimmed) {
+            if (
+              (k === 'radio_jingle_url' ||
+                k === 'radio_gdrive_audio_url' ||
+                k === 'global_audio_intro_url') &&
+              trimmed
+            ) {
               if (!isValidMultiUrlInput(trimmed)) {
                 return jsonResponse(
                   { error: `أحد الروابط المدخلة للحقل ${k} غير صالح (يجب أن تبدأ الروابط بـ https:// أو http://).` },
@@ -3082,6 +3108,26 @@ export async function onRequest(context: EventContext): Promise<Response> {
             if (k === 'events_placement') {
               if (!VALID_EVENTS_PLACEMENTS.includes(trimmed as (typeof VALID_EVENTS_PLACEMENTS)[number])) {
                 trimmed = 'home_top';
+              }
+            }
+            if (k === 'events_font_size') {
+              if (!VALID_EVENTS_FONT_SIZES.includes(trimmed as (typeof VALID_EVENTS_FONT_SIZES)[number])) {
+                trimmed = 'normal';
+              }
+            }
+            if (k === 'events_card_theme') {
+              if (!VALID_EVENTS_CARD_THEMES.includes(trimmed as (typeof VALID_EVENTS_CARD_THEMES)[number])) {
+                trimmed = 'royal-blue';
+              }
+            }
+            if (k === 'events_card_radius') {
+              if (!VALID_EVENTS_CARD_RADII.includes(trimmed as (typeof VALID_EVENTS_CARD_RADII)[number])) {
+                trimmed = 'soft';
+              }
+            }
+            if (k === 'events_card_shadow') {
+              if (!VALID_EVENTS_CARD_SHADOWS.includes(trimmed as (typeof VALID_EVENTS_CARD_SHADOWS)[number])) {
+                trimmed = 'soft';
               }
             }
             if (k === 'radio_requests_placement') {
