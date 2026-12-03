@@ -81,6 +81,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
   const [sourceMethod, setSourceMethod] = useState<SourceMethod>('youtube');
   const [contentType, setContentType] = useState<ContentType>('video');
   const [originalUrl, setOriginalUrl] = useState('');
+  const [introAudioUrl, setIntroAudioUrl] = useState('');
   const [embedUrl, setEmbedUrl] = useState('');
   const [mediaMime, setMediaMime] = useState('');
   const [extraMediaItems, setExtraMediaItems] = useState<ExtraMediaItem[]>([]);
@@ -151,6 +152,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
         setSourceMethod(item.source_method);
         setContentType(item.content_type);
         setOriginalUrl(item.original_url);
+        setIntroAudioUrl(item.intro_audio_url || '');
         setEmbedUrl(item.embed_url);
         setMediaMime(item.media_mime);
         setExtraMediaItems(Array.isArray(item.extra_media) ? item.extra_media : []);
@@ -405,6 +407,13 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
       });
       return;
     }
+    if (contentType === 'audio' && introAudioUrl.trim() && !isSafeUrl(introAudioUrl.trim())) {
+      setFeedback({
+        type: 'error',
+        text: 'رابط المقدمة الصوتية غير صالح (يجب أن يبدأ بـ https:// أو http://).',
+      });
+      return;
+    }
 
     if (targetStatus === 'published' && embedStatus === 'blocked') {
       setFeedback({
@@ -427,6 +436,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
         source_method: sourceMethod,
         original_url: originalUrl.trim(),
         embed_url: embedUrl.trim() || originalUrl.trim(),
+        intro_audio_url: contentType === 'audio' ? introAudioUrl.trim() : '',
         media_mime: mediaMime,
         extra_media: validExtraMediaPreview,
         thumbnail_url: normalizeImageUrl(thumbnailUrl.trim()),
@@ -639,36 +649,75 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
                 })}
               </div>
 
-              <div className="space-y-2">
-                <label htmlFor="work-url" className="block text-sm font-medium text-slate-700">
-                  رابط المحتوى (URL)
-                </label>
-                <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="space-y-4">
+                <div>
+                  <label htmlFor="work-step1-title" className="block text-sm font-medium text-slate-700 mb-1.5">
+                    عنوان المحتوى *
+                  </label>
                   <input
-                    id="work-url"
+                    id="work-step1-title"
                     type="text"
-                    dir="ltr"
-                    value={originalUrl}
-                    onChange={(e) => handleUrlChange(e.target.value)}
-                    placeholder={
-                      sourceMethod === 'youtube'
-                        ? 'https://www.youtube.com/watch?v=...'
-                        : sourceMethod === 'gdrive'
-                          ? 'https://drive.google.com/file/d/.../view?usp=sharing'
-                          : 'https://example.com/media/file.mp4'
-                    }
-                    className="flex-1 px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 text-left focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="اكتب عنوان المحتوى أو المقطع أو المشروع..."
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
                   />
-                  <button
-                    type="button"
-                    onClick={handleInspectLink}
-                    disabled={inspecting}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 text-white text-xs sm:text-sm font-medium hover:bg-slate-800 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <FileCheck2 className="w-4 h-4" />
-                    <span>{inspecting ? 'جاري الفحص...' : 'فحص صلاحية الرابط'}</span>
-                  </button>
                 </div>
+
+                <div className="space-y-2">
+                  <label htmlFor="work-url" className="block text-sm font-medium text-slate-700">
+                    رابط المحتوى (URL)
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <input
+                      id="work-url"
+                      type="text"
+                      dir="ltr"
+                      value={originalUrl}
+                      onChange={(e) => handleUrlChange(e.target.value)}
+                      placeholder={
+                        sourceMethod === 'youtube'
+                          ? 'https://www.youtube.com/watch?v=...'
+                          : sourceMethod === 'gdrive'
+                            ? 'https://drive.google.com/file/d/.../view?usp=sharing'
+                            : 'https://example.com/media/file.mp4'
+                      }
+                      className="flex-1 px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 text-left focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleInspectLink}
+                      disabled={inspecting}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 text-white text-xs sm:text-sm font-medium hover:bg-slate-800 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <FileCheck2 className="w-4 h-4" />
+                      <span>{inspecting ? 'جاري الفحص...' : 'فحص صلاحية الرابط'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {contentType === 'audio' && (
+                  <div className="p-3.5 rounded-xl border border-blue-200 bg-blue-50/40 space-y-2">
+                    <label
+                      htmlFor="work-intro-audio-url"
+                      className="block text-xs sm:text-sm font-semibold text-slate-800"
+                    >
+                      رابط المقدمة الصوتية لهذا الملف (اختياري)
+                    </label>
+                    <input
+                      id="work-intro-audio-url"
+                      type="text"
+                      dir="ltr"
+                      value={introAudioUrl}
+                      onChange={(e) => setIntroAudioUrl(e.target.value)}
+                      placeholder="https://... (MP3/WAV أو رابط ملف Google Drive للمقدمة)"
+                      className="w-full px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 text-left focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    />
+                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                      تُشغَّل المقدمة الصوتية تلقائياً أولاً ثم يتبعها الملف الصوتي الرئيسي مباشرة، ويظهر للزائر في مشغل صوتي واحد مدمج.
+                    </p>
+                  </div>
+                )}
               </div>
 
               {/* Google Drive Guide & Link Inspection Diagnostic */}
@@ -1465,6 +1514,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
                   sourceMethod={sourceMethod}
                   embedUrl={embedUrl || originalUrl}
                   originalUrl={originalUrl}
+                  introAudioUrl={contentType === 'audio' ? introAudioUrl : ''}
                   thumbnailUrl={thumbnailUrl}
                   galleryUrls={galleryUrlsArray}
                   extraMedia={validExtraMediaPreview}

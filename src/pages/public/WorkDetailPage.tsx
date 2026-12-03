@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, Eye, Share2 } from 'lucide-react';
+import { ArrowRight, Check, Eye, Heart, Share2 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { MediaPlayer } from '../../components/MediaPlayer.tsx';
 import { WorkCard } from '../../components/WorkCard.tsx';
 import { CONTENT_TYPE_LABELS, formatArabicDate } from '../../lib/mediaUtils.ts';
 import { getCornerTargetForCategory } from '../../lib/categoryMapping.ts';
+import { hasLikedWork, markWorkLiked } from '../../lib/likesClient.ts';
 import { isSettingEnabled } from '../../lib/settingsDefaults.ts';
 import { resolveBackgroundStyle, resolveCardRadiusClass } from '../../lib/themePresets.ts';
 import type { WorkItem } from '../../types.ts';
@@ -16,7 +17,13 @@ export function WorkDetailPage({ workId }: { workId: number }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [liked, setLiked] = useState(() => hasLikedWork(workId));
+  const [liking, setLiking] = useState(false);
   const countedWorkIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setLiked(hasLikedWork(workId));
+  }, [workId]);
 
   useEffect(() => {
     let active = true;
@@ -121,6 +128,25 @@ export function WorkDetailPage({ workId }: { workId: number }) {
     }
   };
 
+  const handleCheer = async () => {
+    if (!item || liked || liking) return;
+    setLiking(true);
+    setLiked(true);
+    markWorkLiked(item.id);
+    setItem((prev) => (prev ? { ...prev, likes_count: (prev.likes_count || 0) + 1 } : prev));
+    try {
+      const resp = await fetch(`/api/public/works/${item.id}/like`, { method: 'POST' });
+      const data = (await resp.json().catch(() => ({}))) as { likes_count?: number };
+      if (resp.ok && typeof data.likes_count === 'number') {
+        setItem((prev) => (prev ? { ...prev, likes_count: data.likes_count as number } : prev));
+      }
+    } catch {
+      // optimistic local state preserved
+    } finally {
+      setLiking(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="max-w-[1040px] mx-auto px-4 sm:px-6 py-12 space-y-6">
@@ -170,6 +196,12 @@ export function WorkDetailPage({ workId }: { workId: number }) {
     .filter((c): c is NonNullable<typeof c> => Boolean(c));
   const showViews = isSettingEnabled(settings.show_view_counts);
   const showShare = isSettingEnabled(settings.show_share_button);
+  const showStudentName = settings.privacy_show_student_name !== '0';
+  const showGradeSection = settings.privacy_show_grade_section !== '0';
+  const allowStudentProfile =
+    settings.honor_roll_enabled !== '0' &&
+    settings.honor_roll_clickable_names !== '0' &&
+    showStudentName;
   const cardBgStyle = resolveBackgroundStyle(settings.bg_cards, { isCard: true });
   const radiusClass = resolveCardRadiusClass(settings.card_radius);
 
@@ -186,16 +218,36 @@ export function WorkDetailPage({ workId }: { workId: number }) {
           <span>{backTarget.label}</span>
         </button>
 
-        {showShare && (
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={handleCopyShare}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+            onClick={handleCheer}
+            disabled={liked || liking}
+            aria-label="تشجيع صاحب الإنتاج"
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg border text-sm font-semibold transition-all cursor-pointer disabled:cursor-default ${
+              liked
+                ? 'bg-rose-50 border-rose-200 text-rose-700'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700'
+            }`}
           >
-            {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Share2 className="w-4 h-4" />}
-            <span>{copied ? 'تم نسخ رابط المشاركة' : 'مشاركة رابط الإنتاج'}</span>
+            <Heart className={`w-4 h-4 ${liked ? 'fill-rose-500 text-rose-500' : ''}`} />
+            <span>{liked ? 'تم التشجيع' : 'تشجيع وتصفيق'}</span>
+            <span className="font-mono tabular-nums px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-xs">
+              {item.likes_count || 0}
+            </span>
           </button>
-        )}
+
+          {showShare && (
+            <button
+              type="button"
+              onClick={handleCopyShare}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Share2 className="w-4 h-4" />}
+              <span>{copied ? 'تم نسخ رابط المشاركة' : 'مشاركة رابط الإنتاج'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Editorial Production Header */}
@@ -261,6 +313,7 @@ export function WorkDetailPage({ workId }: { workId: number }) {
           sourceMethod={item.source_method}
           embedUrl={item.embed_url}
           originalUrl={item.original_url}
+          introAudioUrl={item.intro_audio_url}
           thumbnailUrl={item.thumbnail_url}
           galleryUrls={item.gallery_urls}
           extraMedia={item.extra_media}
@@ -295,19 +348,34 @@ export function WorkDetailPage({ workId }: { workId: number }) {
               بطاقة التوثيق
             </h2>
             <dl className="divide-y divide-slate-100 text-sm">
-              {item.student_name && (
+              {showStudentName && item.student_name && (
                 <div className="py-3 flex items-start justify-between gap-4">
                   <dt className="text-slate-500 shrink-0">صاحب الإنتاج</dt>
-                  <dd className="font-medium text-slate-900 text-left">{item.student_name}</dd>
+                  <dd className="font-medium text-slate-900 text-left">
+                    {allowStudentProfile ? (
+                      <a
+                        href={`/student?name=${encodeURIComponent(item.student_name)}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          navigate(`/student?name=${encodeURIComponent(item.student_name)}`);
+                        }}
+                        className="text-[#1E40AF] hover:underline font-semibold"
+                      >
+                        {item.student_name}
+                      </a>
+                    ) : (
+                      item.student_name
+                    )}
+                  </dd>
                 </div>
               )}
-              {item.grade_level && (
+              {showGradeSection && item.grade_level && (
                 <div className="py-3 flex items-start justify-between gap-4">
                   <dt className="text-slate-500 shrink-0">المستوى الدراسي</dt>
                   <dd className="font-medium text-slate-900 text-left">{item.grade_level}</dd>
                 </div>
               )}
-              {item.class_section && (
+              {showGradeSection && item.class_section && (
                 <div className="py-3 flex items-start justify-between gap-4">
                   <dt className="text-slate-500 shrink-0">القسم / النادي</dt>
                   <dd className="font-medium text-slate-900 text-left">{item.class_section}</dd>

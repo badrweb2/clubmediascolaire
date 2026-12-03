@@ -1,8 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CalendarClock,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
   Disc3,
+  Gauge,
+  MessageSquareHeart,
+  Moon,
   Pause,
   Play,
   Radio,
@@ -16,7 +23,9 @@ import { useApp } from '../../context/AppContext.tsx';
 import { useRadio } from '../../context/RadioContext.tsx';
 import { resolveRadioTheme } from '../../lib/radioThemes.ts';
 import { isSafeUrl, normalizeImageUrl } from '../../lib/mediaUtils.ts';
-import { isSettingEnabled } from '../../lib/settingsDefaults.ts';
+import { isSettingEnabled, parseRadioScheduleJson } from '../../lib/settingsDefaults.ts';
+import { RadioRequestsWidget } from '../../components/RadioRequestsWidget.tsx';
+import type { RadioRequestsPlacement, RadioSchedulePlacement, RadioScheduleStyle } from '../../types.ts';
 
 function formatSecs(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return '00:00';
@@ -64,6 +73,9 @@ export function RadioStationPage() {
     jingleLabel,
     muted,
     volume,
+    playbackRate,
+    sleepTimerMinutes,
+    sleepRemainingSec,
     currentTime,
     duration,
     errorMessage,
@@ -73,10 +85,14 @@ export function RadioStationPage() {
     switchMode,
     toggleMute,
     setVolume,
+    setPlaybackRate,
+    setSleepTimer,
   } = useRadio();
 
   const [shareDropdownOpen, setShareDropdownOpen] = useState(false);
   const [radioLogoError, setRadioLogoError] = useState(false);
+  const [scheduleCollapsed, setScheduleCollapsed] = useState(true);
+  const [floatingRequestOpen, setFloatingRequestOpen] = useState(false);
   const shareBoxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -104,6 +120,23 @@ export function RadioStationPage() {
   const stationSubtitle =
     settings.radio_station_subtitle || 'الإذاعة التربوية المستمرة — مدرسة الحسن الداخل';
   const tickerText = (settings.radio_ticker_text || '').trim();
+  const badgeVisible = isSettingEnabled(settings.radio_badge_visible);
+  const badgeText = (settings.radio_badge_text || '98.4 FM • ON AIR').trim();
+  const showStudentName = isSettingEnabled(settings.privacy_show_student_name);
+  const showSleepTimer = isSettingEnabled(settings.radio_sleep_timer_enabled);
+  const showSpeedControl = isSettingEnabled(settings.radio_speed_control_enabled);
+
+  const scheduleEnabled = isSettingEnabled(settings.radio_schedule_enabled);
+  const schedulePlacement = (settings.radio_schedule_placement as RadioSchedulePlacement) || 'below_player';
+  const scheduleStyle = (settings.radio_schedule_style as RadioScheduleStyle) || 'grid';
+  const scheduleItems = useMemo(
+    () => parseRadioScheduleJson(settings.radio_schedule_json).filter((s) => s.enabled !== false),
+    [settings.radio_schedule_json]
+  );
+
+  const requestsEnabled = isSettingEnabled(settings.radio_requests_enabled);
+  const requestsPlacement = (settings.radio_requests_placement as RadioRequestsPlacement) || 'radio_bottom';
+
   const isAnimatingBars = showVisualizer && playing && !inJingleTransition;
   const resolvedRadioLogo = normalizeImageUrl(settings.radio_logo_url || '');
   useEffect(() => {
@@ -120,6 +153,113 @@ export function RadioStationPage() {
     setShareDropdownOpen(true);
   };
 
+  const renderScheduleBlock = () => {
+    if (!scheduleEnabled || scheduleItems.length === 0) return null;
+    const isCollapsible = schedulePlacement === 'collapsible';
+    return (
+      <div className="rounded-3xl bg-black/15 border border-current/15 p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className={`w-9 h-9 rounded-xl flex items-center justify-center ${theme.accentBg}`}>
+              <CalendarClock className={`w-4 h-4 ${theme.accentText}`} />
+            </span>
+            <div>
+              <h2 className="text-base sm:text-lg font-bold">
+                {settings.radio_schedule_title || 'جدول البرامج الإذاعية الأسبوعي'}
+              </h2>
+              <p className={`text-xs ${theme.subText}`}>مواعيد الفقرات والنشرات التربوية الأسبوعية</p>
+            </div>
+          </div>
+          {isCollapsible && (
+            <button
+              type="button"
+              onClick={() => setScheduleCollapsed((v) => !v)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${theme.controlBtn}`}
+            >
+              <span>{scheduleCollapsed ? 'عرض الجدول' : 'إخفاء الجدول'}</span>
+              {scheduleCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+            </button>
+          )}
+        </div>
+
+        {(!isCollapsible || !scheduleCollapsed) && (
+          <div className="mt-4">
+            {scheduleStyle === 'grid' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {scheduleItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-2xl bg-black/15 border border-current/10 p-4 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className={`font-bold px-2.5 py-0.5 rounded-full ${theme.accentBg} ${theme.accentText}`}>
+                        {item.day}
+                      </span>
+                      <span className="font-mono opacity-80 inline-flex items-center gap-1" dir="ltr">
+                        <Clock className="w-3 h-3" />
+                        {item.time_slot}
+                      </span>
+                    </div>
+                    <h3 className="text-sm font-bold pt-1">{item.program_name}</h3>
+                    {item.host_name && <p className={`text-xs ${theme.subText}`}>إعداد: {item.host_name}</p>}
+                    {item.description && <p className={`text-xs opacity-80 line-clamp-2`}>{item.description}</p>}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {scheduleStyle === 'list' && (
+              <div className="space-y-2.5">
+                {scheduleItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-2xl bg-black/15 border border-current/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className={`text-xs font-bold ${theme.accentText}`}>{item.day}</span>
+                        <span className="font-bold text-sm">{item.program_name}</span>
+                      </div>
+                      {item.description && <p className={`text-xs mt-0.5 ${theme.subText}`}>{item.description}</p>}
+                    </div>
+                    <div className="flex items-center gap-3 text-xs shrink-0">
+                      {item.host_name && <span className={theme.subText}>{item.host_name}</span>}
+                      <span className="font-mono px-2.5 py-1 rounded-lg bg-black/20" dir="ltr">
+                        {item.time_slot}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {scheduleStyle === 'compact' && (
+              <div className="flex flex-wrap gap-2">
+                {scheduleItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-xl bg-black/15 border border-current/10 px-3 py-2 text-xs flex items-center gap-2"
+                  >
+                    <span className={`font-bold ${theme.accentText}`}>{item.day}:</span>
+                    <span className="font-semibold">{item.program_name}</span>
+                    <span className="opacity-75 font-mono" dir="ltr">
+                      ({item.time_slot})
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const hasSideContent =
+    !isEmbedOnly &&
+    ((scheduleEnabled && scheduleItems.length > 0 && schedulePlacement === 'side_panel') ||
+      (requestsEnabled && requestsPlacement === 'radio_side'));
+
   return (
     <div
       dir="rtl"
@@ -130,13 +270,21 @@ export function RadioStationPage() {
         {!isEmbedOnly && (
           <header className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className={`text-xs sm:text-sm font-mono px-3 py-1 rounded-lg ${theme.accentBg} ${theme.accentText}`}>
-                98.4 FM • ON AIR
-              </span>
+              {badgeVisible && badgeText && (
+                <span className={`text-xs sm:text-sm font-mono px-3 py-1 rounded-lg ${theme.accentBg} ${theme.accentText}`}>
+                  {badgeText}
+                </span>
+              )}
               {liveActive && (
                 <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-rose-400">
                   <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
                   بث مباشر متاح الآن
+                </span>
+              )}
+              {sleepRemainingSec !== null && (
+                <span className="inline-flex items-center gap-1.5 text-xs font-mono px-2.5 py-1 rounded-lg bg-amber-400/20 text-amber-200 border border-amber-300/30">
+                  <Moon className="w-3.5 h-3.5" />
+                  <span>إيقاف بعد {formatSecs(sleepRemainingSec)}</span>
                 </span>
               )}
             </div>
@@ -197,189 +345,249 @@ export function RadioStationPage() {
         )}
 
         {/* Full-Page Broadcast Studio Content */}
-        <section className="flex-1 flex flex-col justify-center gap-6 sm:gap-8 w-full">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
-            <div className="flex items-center gap-4 sm:gap-5">
-              {hasRadioLogo ? (
-                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-white/95 p-2 border border-white/25 shadow-md flex items-center justify-center shrink-0 relative">
-                  <img
-                    key={resolvedRadioLogo}
-                    src={resolvedRadioLogo}
-                    alt={stationName}
-                    referrerPolicy="no-referrer"
-                    onError={() => setRadioLogoError(true)}
-                    className="w-full h-full object-contain rounded-xl"
-                  />
-                  {(playing || liveActive) && (
-                    <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-rose-500 ring-2 ring-white animate-pulse" />
-                  )}
-                </div>
-              ) : (
-                <div className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl flex items-center justify-center shrink-0 relative ${theme.accentBg}`}>
-                  <Radio className={`w-10 h-10 ${theme.accentText}`} />
-                  {(playing || liveActive) && (
-                    <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-rose-500 ring-2 ring-white animate-pulse" />
-                  )}
-                </div>
-              )}
-              <div>
-                <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold">
-                  {stationName}
-                </h1>
-                <p className={`text-sm sm:text-base mt-1.5 ${theme.subText}`}>{stationSubtitle}</p>
-              </div>
-            </div>
-
-            {/* Dual Mode Switcher */}
-            <div className="inline-flex rounded-2xl p-1.5 border border-current/15 bg-black/15 self-start md:self-center">
-              <button
-                type="button"
-                onClick={() => switchMode('archive')}
-                className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                  mode === 'archive' ? theme.pillActive : 'opacity-80 hover:opacity-100'
-                }`}
-              >
-                <Disc3 className="w-4 h-4" />
-                <span>نظام البث الإذاعي</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => switchMode('live')}
-                className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                  mode === 'live' ? theme.pillActive : 'opacity-80 hover:opacity-100'
-                }`}
-              >
-                <Wifi className="w-4 h-4" />
-                <span>نظام البث المباشر</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Animated Audio Equalizer Console */}
-          {showVisualizer && (
-            <div className="h-24 sm:h-32 rounded-2xl bg-black/20 border border-current/10 px-6 flex items-end justify-center gap-2 sm:gap-3 overflow-hidden py-4">
-              {[0.55, 0.85, 0.7, 0.95, 0.6, 0.8, 0.5, 0.9, 0.65, 0.75, 0.58, 0.88, 0.72, 0.92, 0.62, 0.82, 0.68, 0.9, 0.54, 0.78].map(
-                (speed, idx) => (
-                  <span
-                    key={idx}
-                    style={{ ['--eq-speed' as string]: `${speed}s` }}
-                    className={`w-2 sm:w-2.5 rounded-full transition-all ${theme.visualizerBar} ${
-                      isAnimatingBars ? 'h-full radio-eq-bar' : 'h-2.5 opacity-35'
-                    }`}
-                  />
-                )
-              )}
-            </div>
-          )}
-
-          {/* Now Playing Box */}
-          <div className="rounded-2xl bg-black/15 border border-current/10 p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-4 min-w-0">
-              {mode === 'archive' && currentTrack?.thumbnailUrl ? (
-                <img
-                  src={currentTrack.thumbnailUrl}
-                  alt={currentTrack.title}
-                  referrerPolicy="no-referrer"
-                  className="w-20 h-20 rounded-xl object-cover border border-white/15 shrink-0"
-                />
-              ) : (
-                <div className={`w-20 h-20 rounded-xl flex items-center justify-center shrink-0 ${theme.accentBg}`}>
-                  <Disc3 className={`w-9 h-9 ${theme.accentText} ${playing ? 'animate-spin' : ''}`} />
-                </div>
-              )}
-
-              <div className="min-w-0">
-                <div className={`text-xs font-medium ${theme.accentText}`}>
-                  {inJingleTransition
-                    ? 'جاري بث الفاصل الإذاعي...'
-                    : mode === 'live'
-                      ? 'القناة المباشرة الحية'
-                      : 'يُبث الآن على الأثير:'}
-                </div>
-                <div className="text-base sm:text-lg font-bold truncate mt-0.5">
-                  {inJingleTransition
-                    ? jingleLabel
-                    : errorMessage
-                      ? errorMessage
-                      : mode === 'live'
-                        ? hasLiveStream
-                          ? `${stationName} — البث المباشر الحي`
-                          : 'لم يتم تفعيل رابط البث المباشر بعد — يرجى اختيار «نظام البث الإذاعي»'
-                        : loading
-                          ? 'جاري تحميل مقاطع الإذاعة المدرسية...'
-                          : currentTrack?.title || 'لا توجد مقاطع صوتية منشورة حالياً'}
-                </div>
-                {mode === 'archive' && currentTrack && !inJingleTransition && (
-                  <div className={`text-xs mt-1 truncate ${theme.subText}`}>
-                    {currentTrack.categoryName} · {currentTrack.studentName}
+        <div className={`flex-1 grid gap-6 sm:gap-8 ${hasSideContent ? 'grid-cols-1 xl:grid-cols-12 items-start' : 'grid-cols-1'}`}>
+          <section className={`flex flex-col justify-center gap-6 sm:gap-8 w-full ${hasSideContent ? 'xl:col-span-8' : ''}`}>
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
+              <div className="flex items-center gap-4 sm:gap-5">
+                {hasRadioLogo ? (
+                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-white/95 p-2 border border-white/25 shadow-md flex items-center justify-center shrink-0 relative">
+                    <img
+                      key={resolvedRadioLogo}
+                      src={resolvedRadioLogo}
+                      alt={stationName}
+                      referrerPolicy="no-referrer"
+                      onError={() => setRadioLogoError(true)}
+                      className="w-full h-full object-contain rounded-xl"
+                    />
+                    {(playing || liveActive) && (
+                      <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-rose-500 ring-2 ring-white animate-pulse" />
+                    )}
+                  </div>
+                ) : (
+                  <div className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl flex items-center justify-center shrink-0 relative ${theme.accentBg}`}>
+                    <Radio className={`w-10 h-10 ${theme.accentText}`} />
+                    {(playing || liveActive) && (
+                      <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-rose-500 ring-2 ring-white animate-pulse" />
+                    )}
                   </div>
                 )}
+                <div>
+                  <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold">
+                    {stationName}
+                  </h1>
+                  <p className={`text-sm sm:text-base mt-1.5 ${theme.subText}`}>{stationSubtitle}</p>
+                </div>
               </div>
-            </div>
 
-            {mode === 'archive' && duration > 0 && (
-              <div className="text-xs sm:text-sm font-mono tabular-nums opacity-85 shrink-0" dir="ltr">
-                {formatSecs(currentTime)} / {formatSecs(duration)}
-              </div>
-            )}
-          </div>
-
-          {gdriveFallbackUrl && (
-            <div className="rounded-2xl overflow-hidden border border-current/15 bg-white">
-              <div className="px-4 py-2 text-xs font-medium bg-slate-100 text-slate-700 flex items-center justify-between">
-                <span>مشغل Google Drive الصوتي البديل</span>
+              {/* Dual Mode Switcher */}
+              <div className="inline-flex rounded-2xl p-1.5 border border-current/15 bg-black/15 self-start md:self-center">
                 <button
                   type="button"
-                  onClick={() => playNext(true)}
-                  className="text-[#1E40AF] hover:underline cursor-pointer"
+                  onClick={() => switchMode('archive')}
+                  className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    mode === 'archive' ? theme.pillActive : 'opacity-80 hover:opacity-100'
+                  }`}
                 >
-                  الانتقال للمقطع التالي
+                  <Disc3 className="w-4 h-4" />
+                  <span>نظام البث الإذاعي</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchMode('live')}
+                  className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    mode === 'live' ? theme.pillActive : 'opacity-80 hover:opacity-100'
+                  }`}
+                >
+                  <Wifi className="w-4 h-4" />
+                  <span>نظام البث المباشر</span>
                 </button>
               </div>
-              <iframe
-                src={gdriveFallbackUrl}
-                title={currentTrack?.title || 'Google Drive Audio'}
-                className="w-full h-[96px] border-0"
-                allow="autoplay"
-              />
             </div>
+
+            {/* Animated Audio Equalizer Console */}
+            {showVisualizer && (
+              <div className="h-24 sm:h-32 rounded-2xl bg-black/20 border border-current/10 px-6 flex items-end justify-center gap-2 sm:gap-3 overflow-hidden py-4">
+                {[0.55, 0.85, 0.7, 0.95, 0.6, 0.8, 0.5, 0.9, 0.65, 0.75, 0.58, 0.88, 0.72, 0.92, 0.62, 0.82, 0.68, 0.9, 0.54, 0.78].map(
+                  (speed, idx) => (
+                    <span
+                      key={idx}
+                      style={{ ['--eq-speed' as string]: `${speed}s` }}
+                      className={`w-2 sm:w-2.5 rounded-full transition-all ${theme.visualizerBar} ${
+                        isAnimatingBars ? 'h-full radio-eq-bar' : 'h-2.5 opacity-35'
+                      }`}
+                    />
+                  )
+                )}
+              </div>
+            )}
+
+            {/* Now Playing Box */}
+            <div className="rounded-2xl bg-black/15 border border-current/10 p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-4 min-w-0">
+                {mode === 'archive' && currentTrack?.thumbnailUrl ? (
+                  <img
+                    src={currentTrack.thumbnailUrl}
+                    alt={currentTrack.title}
+                    referrerPolicy="no-referrer"
+                    className="w-20 h-20 rounded-xl object-cover border border-white/15 shrink-0"
+                  />
+                ) : (
+                  <div className={`w-20 h-20 rounded-xl flex items-center justify-center shrink-0 ${theme.accentBg}`}>
+                    <Disc3 className={`w-9 h-9 ${theme.accentText} ${playing ? 'animate-spin' : ''}`} />
+                  </div>
+                )}
+
+                <div className="min-w-0">
+                  <div className={`text-xs font-medium ${theme.accentText}`}>
+                    {inJingleTransition
+                      ? 'جاري بث الفاصل الإذاعي...'
+                      : mode === 'live'
+                        ? 'القناة المباشرة الحية'
+                        : 'يُبث الآن على الأثير:'}
+                  </div>
+                  <div className="text-base sm:text-lg font-bold truncate mt-0.5">
+                    {inJingleTransition
+                      ? jingleLabel
+                      : errorMessage
+                        ? errorMessage
+                        : mode === 'live'
+                          ? hasLiveStream
+                            ? `${stationName} — البث المباشر الحي`
+                            : 'لم يتم تفعيل رابط البث المباشر بعد — يرجى اختيار «نظام البث الإذاعي»'
+                          : loading
+                            ? 'جاري تحميل مقاطع الإذاعة المدرسية...'
+                            : currentTrack?.title || 'لا توجد مقاطع صوتية منشورة حالياً'}
+                  </div>
+                  {mode === 'archive' && currentTrack && !inJingleTransition && (
+                    <div className={`text-xs mt-1 truncate ${theme.subText}`}>
+                      {currentTrack.categoryName}
+                      {showStudentName && currentTrack.studentName ? ` · ${currentTrack.studentName}` : ''}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {mode === 'archive' && duration > 0 && (
+                <div className="text-xs sm:text-sm font-mono tabular-nums opacity-85 shrink-0" dir="ltr">
+                  {formatSecs(currentTime)} / {formatSecs(duration)}
+                </div>
+              )}
+            </div>
+
+            {gdriveFallbackUrl && (
+              <div className="rounded-2xl overflow-hidden border border-current/15 bg-white">
+                <div className="px-4 py-2 text-xs font-medium bg-slate-100 text-slate-700 flex items-center justify-between">
+                  <span>مشغل Google Drive الصوتي البديل</span>
+                  <button
+                    type="button"
+                    onClick={() => playNext(true)}
+                    className="text-[#1E40AF] hover:underline cursor-pointer"
+                  >
+                    الانتقال للمقطع التالي
+                  </button>
+                </div>
+                <iframe
+                  src={gdriveFallbackUrl}
+                  title={currentTrack?.title || 'Google Drive Audio'}
+                  className="w-full h-[96px] border-0"
+                  allow="autoplay"
+                />
+              </div>
+            )}
+
+            {/* Controls Row + Speed & Sleep Timer */}
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  className={`inline-flex items-center gap-2.5 px-7 py-3.5 rounded-2xl text-sm sm:text-base font-bold transition-transform active:scale-95 cursor-pointer ${theme.primaryPlayBtn}`}
+                >
+                  {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
+                  <span>{playing ? 'إيقاف مؤقت' : 'تشغيل الإذاعة الآن'}</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                {showSpeedControl && mode === 'archive' && (
+                  <div className="inline-flex items-center gap-1.5 rounded-xl bg-black/15 border border-current/15 px-2.5 py-1.5">
+                    <Gauge className="w-3.5 h-3.5 opacity-80" />
+                    <select
+                      value={playbackRate}
+                      onChange={(e) => setPlaybackRate(Number(e.target.value))}
+                      aria-label="سرعة التشغيل"
+                      className="bg-transparent text-xs font-mono font-bold focus:outline-none cursor-pointer"
+                    >
+                      <option value={0.75} className="text-slate-900">0.75x</option>
+                      <option value={1} className="text-slate-900">1x عادي</option>
+                      <option value={1.25} className="text-slate-900">1.25x</option>
+                      <option value={1.5} className="text-slate-900">1.5x</option>
+                      <option value={2} className="text-slate-900">2x</option>
+                    </select>
+                  </div>
+                )}
+
+                {showSleepTimer && (
+                  <div className="inline-flex items-center gap-1.5 rounded-xl bg-black/15 border border-current/15 px-2.5 py-1.5">
+                    <Moon className="w-3.5 h-3.5 opacity-80" />
+                    <select
+                      value={sleepTimerMinutes ?? ''}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setSleepTimer(v ? Number(v) : null);
+                      }}
+                      aria-label="مؤقت الإيقاف التلقائي"
+                      className="bg-transparent text-xs font-semibold focus:outline-none cursor-pointer"
+                    >
+                      <option value="" className="text-slate-900">مؤقت النوم: إيقاف</option>
+                      <option value="10" className="text-slate-900">إيقاف بعد 10 دقائق</option>
+                      <option value="15" className="text-slate-900">إيقاف بعد 15 دقيقة</option>
+                      <option value="30" className="text-slate-900">إيقاف بعد 30 دقيقة</option>
+                      <option value="45" className="text-slate-900">إيقاف بعد 45 دقيقة</option>
+                      <option value="60" className="text-slate-900">إيقاف بعد 60 دقيقة</option>
+                    </select>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={toggleMute}
+                    aria-label={muted ? 'إلغاء الكتم' : 'كتم الصوت'}
+                    className={`p-3 rounded-xl cursor-pointer ${theme.controlBtn}`}
+                  >
+                    {muted || volume === 0 ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={muted ? 0 : volume}
+                    onChange={(e) => setVolume(Number(e.target.value))}
+                    aria-label="مستوى الصوت"
+                    className="w-24 sm:w-32 accent-blue-500 cursor-pointer h-1.5"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {!isEmbedOnly && schedulePlacement !== 'side_panel' && renderScheduleBlock()}
+
+            {!isEmbedOnly &&
+              requestsEnabled &&
+              (requestsPlacement === 'radio_bottom' || requestsPlacement === 'both') && (
+                <RadioRequestsWidget />
+              )}
+          </section>
+
+          {hasSideContent && (
+            <aside className="xl:col-span-4 space-y-6">
+              {scheduleEnabled && scheduleItems.length > 0 && schedulePlacement === 'side_panel' && renderScheduleBlock()}
+              {requestsEnabled && requestsPlacement === 'radio_side' && <RadioRequestsWidget />}
+            </aside>
           )}
-
-          {/* Controls Row */}
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={togglePlay}
-                className={`inline-flex items-center gap-2.5 px-7 py-3.5 rounded-2xl text-sm sm:text-base font-bold transition-transform active:scale-95 cursor-pointer ${theme.primaryPlayBtn}`}
-              >
-                {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
-                <span>{playing ? 'إيقاف مؤقت' : 'تشغيل الإذاعة الآن'}</span>
-              </button>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={toggleMute}
-                aria-label={muted ? 'إلغاء الكتم' : 'كتم الصوت'}
-                className={`p-3 rounded-xl cursor-pointer ${theme.controlBtn}`}
-              >
-                {muted || volume === 0 ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={muted ? 0 : volume}
-                onChange={(e) => setVolume(Number(e.target.value))}
-                aria-label="مستوى الصوت"
-                className="w-28 sm:w-36 accent-blue-500 cursor-pointer h-1.5"
-              />
-            </div>
-          </div>
-        </section>
+        </div>
 
         {tickerText && (
           <footer className={`rounded-2xl px-5 py-3 text-xs sm:text-sm ${theme.tickerBg} flex flex-wrap items-center justify-between gap-4`}>
@@ -392,6 +600,36 @@ export function RadioStationPage() {
           </footer>
         )}
       </div>
+
+      {!isEmbedOnly &&
+        requestsEnabled &&
+        (requestsPlacement === 'floating_btn' || requestsPlacement === 'both') && (
+          <div className="fixed bottom-5 left-5 z-40">
+            {floatingRequestOpen && (
+              <div className="mb-3 w-[calc(100vw-2.5rem)] max-w-md shadow-2xl rounded-2xl overflow-hidden">
+                <div className="bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between text-xs font-bold">
+                  <span>صندوق الإهداءات والاقتراحات</span>
+                  <button
+                    type="button"
+                    onClick={() => setFloatingRequestOpen(false)}
+                    className="p-1 rounded-lg hover:bg-white/10 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <RadioRequestsWidget styleMode="card" compact />
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setFloatingRequestOpen((v) => !v)}
+              className="px-4 py-3 rounded-full bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs sm:text-sm shadow-xl inline-flex items-center gap-2 cursor-pointer"
+            >
+              <MessageSquareHeart className="w-4 h-4" />
+              <span>أرسل إهداءً أو اقتراحاً</span>
+            </button>
+          </div>
+        )}
     </div>
   );
 }

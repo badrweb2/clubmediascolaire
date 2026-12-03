@@ -21,7 +21,9 @@ import { useApp } from '../context/AppContext.tsx';
 import type { ContentType, ExtraMediaItem, GalleryLayoutMode, SourceMethod } from '../types.ts';
 import {
   CONTENT_TYPE_LABELS,
+  buildGdriveAudioProxyUrl,
   detectDirectFileType,
+  extractGoogleDriveInfo,
   isSafeUrl,
   normalizeImageUrl,
 } from '../lib/mediaUtils.ts';
@@ -33,11 +35,25 @@ interface MediaPlayerProps {
   sourceMethod: SourceMethod;
   embedUrl: string;
   originalUrl: string;
+  introAudioUrl?: string;
   thumbnailUrl?: string;
   galleryUrls?: string[];
   extraMedia?: ExtraMediaItem[];
   compact?: boolean;
   isAdminPreview?: boolean;
+}
+
+function resolvePlayableAudioSource(rawUrl: string): { src: string; fallbackDriveUrl?: string } {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed || !isSafeUrl(trimmed)) return { src: '' };
+  const gdrive = extractGoogleDriveInfo(trimmed);
+  if (gdrive && gdrive.kind === 'file' && gdrive.fileId) {
+    return {
+      src: buildGdriveAudioProxyUrl(gdrive.fileId),
+      fallbackDriveUrl: `https://drive.google.com/file/d/${gdrive.fileId}/preview`,
+    };
+  }
+  return { src: trimmed };
 }
 
 function formatSeconds(sec: number): string {
@@ -49,35 +65,67 @@ function formatSeconds(sec: number): string {
 
 export function AudioRadioPlayer({
   src,
+  introSrc,
+  fallbackDriveUrl,
   title,
   thumbnailUrl,
   compact = false,
 }: {
   src: string;
+  introSrc?: string;
+  fallbackDriveUrl?: string;
   title: string;
   thumbnailUrl?: string;
   compact?: boolean;
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const autoContinueRef = useRef(false);
+
+  const resolvedIntro = resolvePlayableAudioSource(introSrc || '');
+  const resolvedMain = resolvePlayableAudioSource(src);
+  const hasIntro = Boolean(resolvedIntro.src);
+
+  const [phase, setPhase] = useState<'intro' | 'main'>(() => (hasIntro ? 'intro' : 'main'));
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [muted, setMuted] = useState(false);
   const [rate, setRate] = useState(1);
   const [error, setError] = useState(false);
+  const [useDriveIframeFallback, setUseDriveIframeFallback] = useState(false);
   const [thumbError, setThumbError] = useState(false);
 
   const resolvedThumb = thumbnailUrl ? normalizeImageUrl(thumbnailUrl) : '';
+  const activeSrc = phase === 'intro' && resolvedIntro.src ? resolvedIntro.src : resolvedMain.src;
+  const effectiveFallbackUrl = fallbackDriveUrl || resolvedMain.fallbackDriveUrl || '';
 
   useEffect(() => {
+    autoContinueRef.current = false;
+    setPhase(hasIntro ? 'intro' : 'main');
     setPlaying(false);
     setCurrentTime(0);
+    setDuration(0);
     setError(false);
-  }, [src]);
+    setUseDriveIframeFallback(false);
+  }, [src, introSrc, hasIntro]);
 
   useEffect(() => {
     setThumbError(false);
   }, [resolvedThumb]);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el || !activeSrc) return;
+    el.playbackRate = rate;
+    el.muted = muted;
+    if (autoContinueRef.current) {
+      autoContinueRef.current = false;
+      el.load();
+      el.play()
+        .then(() => setPlaying(true))
+        .catch(() => setPlaying(false));
+    }
+  }, [activeSrc, phase]);
 
   const togglePlay = async () => {
     const el = audioRef.current;
@@ -87,10 +135,18 @@ export function AudioRadioPlayer({
       setPlaying(false);
     } else {
       try {
+        el.playbackRate = rate;
         await el.play();
         setPlaying(true);
       } catch {
-        setError(true);
+        if (phase === 'intro' && resolvedMain.src) {
+          autoContinueRef.current = true;
+          setPhase('main');
+        } else if (effectiveFallbackUrl) {
+          setUseDriveIframeFallback(true);
+        } else {
+          setError(true);
+        }
       }
     }
   };
@@ -115,6 +171,51 @@ export function AudioRadioPlayer({
     if (el) el.muted = next;
   };
 
+  const handleEnded = () => {
+    if (phase === 'intro' && resolvedMain.src) {
+      autoContinueRef.current = true;
+      setCurrentTime(0);
+      setDuration(0);
+      setPhase('main');
+      return;
+    }
+    setPlaying(false);
+    if (hasIntro) {
+      setPhase('intro');
+      setCurrentTime(0);
+    }
+  };
+
+  const handleAudioError = () => {
+    if (phase === 'intro' && resolvedMain.src) {
+      autoContinueRef.current = playing;
+      setPhase('main');
+      return;
+    }
+    if (effectiveFallbackUrl) {
+      setUseDriveIframeFallback(true);
+      setPlaying(false);
+      return;
+    }
+    setError(true);
+  };
+
+  if (useDriveIframeFallback && effectiveFallbackUrl) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+          <span className="text-xs text-slate-600">مشغل Google Drive الصوتي — {title}</span>
+        </div>
+        <iframe
+          src={effectiveFallbackUrl}
+          title={title}
+          className="w-full h-[140px] border-0"
+          allow="autoplay; encrypted-media"
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       className={`bg-white border border-slate-200 rounded-xl ${
@@ -123,12 +224,15 @@ export function AudioRadioPlayer({
     >
       <audio
         ref={audioRef}
-        src={isSafeUrl(src) ? src : ''}
+        src={activeSrc}
         preload="metadata"
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-        onEnded={() => setPlaying(false)}
-        onError={() => setError(true)}
+        onLoadedMetadata={(e) => {
+          setDuration(e.currentTarget.duration || 0);
+          e.currentTarget.playbackRate = rate;
+        }}
+        onEnded={handleEnded}
+        onError={handleAudioError}
       />
 
       <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5">
@@ -158,7 +262,14 @@ export function AudioRadioPlayer({
         )}
 
         <div className="flex-1 min-w-0 w-full">
-          <div className="text-xs text-slate-500 mb-1">مشغل الإذاعة والتسجيلات الصوتية</div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mb-1">
+            <span>مشغل الإذاعة والتسجيلات الصوتية</span>
+            {hasIntro && (
+              <span className="px-2 py-0.5 rounded-full bg-blue-50 text-[#1E40AF] font-medium text-[11px]">
+                {phase === 'intro' ? 'المقدمة الصوتية' : 'المقطع الرئيسي'}
+              </span>
+            )}
+          </div>
           <h4 className="text-base md:text-lg font-semibold text-slate-900 truncate mb-3">
             {title}
           </h4>
@@ -815,6 +926,7 @@ export function MediaPlayer({
   sourceMethod,
   embedUrl,
   originalUrl,
+  introAudioUrl,
   thumbnailUrl,
   galleryUrls = [],
   extraMedia = [],
@@ -938,7 +1050,37 @@ export function MediaPlayer({
       );
     }
 
-    // 3. Google Drive / Docs / Slides official preview embed (for video, audio, pdf, presentation)
+    // 3. Audio with unified intro + Google Drive proxy playback (one single player for user)
+    if (contentType === 'audio') {
+      const cleanIntro = (introAudioUrl || '').trim();
+      const driveInfo = extractGoogleDriveInfo(originalUrl || safeEmbed);
+      if (
+        sourceMethod !== 'gdrive' ||
+        (driveInfo !== null && driveInfo.kind === 'file') ||
+        Boolean(cleanIntro)
+      ) {
+        const audioSrcCandidate =
+          driveInfo && driveInfo.kind === 'file'
+            ? originalUrl || safeEmbed
+            : safeEmbed || originalUrl;
+        if (audioSrcCandidate && isSafeUrl(audioSrcCandidate)) {
+          return (
+            <AudioRadioPlayer
+              src={audioSrcCandidate}
+              introSrc={cleanIntro}
+              fallbackDriveUrl={
+                sourceMethod === 'gdrive' && safeEmbed ? safeEmbed : undefined
+              }
+              title={title}
+              thumbnailUrl={thumbnailUrl}
+              compact={compact}
+            />
+          );
+        }
+      }
+    }
+
+    // 4. Google Drive / Docs / Slides official preview embed (for video, pdf, presentation, or folder audio)
     if (sourceMethod === 'gdrive' && safeEmbed) {
       const isAudioOrCompact = contentType === 'audio';
       return (
@@ -977,7 +1119,7 @@ export function MediaPlayer({
       );
     }
 
-    // 4. YouTube Embedded Player
+    // 5. YouTube Embedded Player
     if (sourceMethod === 'youtube' && safeEmbed) {
       return (
         <div className="bg-slate-950 rounded-xl overflow-hidden border border-slate-200 aspect-video relative">
@@ -992,7 +1134,7 @@ export function MediaPlayer({
       );
     }
 
-    // 5. Direct Video (MP4 / WebM)
+    // 6. Direct Video (MP4 / WebM)
     if (contentType === 'video' && safeEmbed) {
       return (
         <div className="bg-slate-950 rounded-xl overflow-hidden border border-slate-200">
@@ -1025,9 +1167,17 @@ export function MediaPlayer({
       );
     }
 
-    // 6. Direct Audio / School Radio
+    // 7. Direct Audio Fallback
     if (contentType === 'audio' && safeEmbed) {
-      return <AudioRadioPlayer src={safeEmbed} title={title} thumbnailUrl={thumbnailUrl} compact={compact} />;
+      return (
+        <AudioRadioPlayer
+          src={safeEmbed}
+          introSrc={introAudioUrl}
+          title={title}
+          thumbnailUrl={thumbnailUrl}
+          compact={compact}
+        />
+      );
     }
 
     // 7. PDF / Digital Magazine / Presentation Slides

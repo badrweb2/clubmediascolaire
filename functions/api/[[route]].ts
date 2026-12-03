@@ -10,13 +10,26 @@ import {
   ALL_ADMIN_PERMISSIONS,
   DEFAULT_PLATFORM_SETTINGS,
   SETTING_KEYS,
+  VALID_ANNOUNCEMENT_SPEEDS,
+  VALID_EVENTS_PLACEMENTS,
+  VALID_EVENTS_STYLES,
   VALID_GALLERY_LAYOUT_MODES,
+  VALID_HOME_SECTION_LIMITS,
+  VALID_HONOR_ROLL_PLACEMENTS,
+  VALID_HONOR_ROLL_STYLES,
+  VALID_JINGLE_FREQUENCIES,
+  VALID_RADIO_REQUESTS_PLACEMENTS,
+  VALID_RADIO_REQUESTS_STYLES,
+  VALID_RADIO_SCHEDULE_PLACEMENTS,
+  VALID_RADIO_SCHEDULE_STYLES,
   VALID_RADIO_THEMES,
   VALID_SOCIAL_ICONS,
   VALID_UI_SOUND_PRESETS,
   isSafeSocialUrl,
   isSettingEnabled,
   mergePlatformSettings,
+  parseEventsCalendarJson,
+  parseRadioScheduleJson,
 } from '../../src/lib/settingsDefaults.ts';
 import { isValidMultiUrlInput, parseMultiUrlInput } from '../../src/lib/gdriveFolder.ts';
 import {
@@ -37,10 +50,12 @@ import type {
   Category,
   ContentType,
   ExtraMediaItem,
+  HonorRollEntry,
   LinkInspectionResult,
   PlatformSettings,
   PublicSiteStats,
   PublishStatus,
+  RadioRequestItem,
   SourceMethod,
   WorkItem,
 } from '../../src/types.ts';
@@ -255,6 +270,7 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
       original_url TEXT NOT NULL,
       embed_url TEXT NOT NULL,
       media_mime TEXT NOT NULL DEFAULT '',
+      intro_audio_url TEXT NOT NULL DEFAULT '',
       thumbnail_url TEXT NOT NULL DEFAULT '',
       gallery_urls TEXT NOT NULL DEFAULT '[]',
       extra_media TEXT NOT NULL DEFAULT '[]',
@@ -267,6 +283,7 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
       embed_status TEXT NOT NULL DEFAULT 'ok',
       embed_note TEXT NOT NULL DEFAULT '',
       views_count INTEGER NOT NULL DEFAULT 0,
+      likes_count INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL DEFAULT 0,
       is_sample INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -277,6 +294,17 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
       visit_date TEXT NOT NULL DEFAULT (date('now')),
       path TEXT NOT NULL DEFAULT '/',
       visitor_hash TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS radio_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sender_name TEXT NOT NULL,
+      sender_role TEXT NOT NULL DEFAULT '',
+      request_type TEXT NOT NULL DEFAULT 'dedication',
+      target_person TEXT NOT NULL DEFAULT '',
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      admin_note TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`),
   ]);
@@ -596,6 +624,12 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
   if (!workCols.some((c) => c.name === 'extra_category_ids')) {
     await db.prepare(`ALTER TABLE work_items ADD COLUMN extra_category_ids TEXT NOT NULL DEFAULT '[]'`).run();
   }
+  if (!workCols.some((c) => c.name === 'intro_audio_url')) {
+    await db.prepare(`ALTER TABLE work_items ADD COLUMN intro_audio_url TEXT NOT NULL DEFAULT ''`).run();
+  }
+  if (!workCols.some((c) => c.name === 'likes_count')) {
+    await db.prepare(`ALTER TABLE work_items ADD COLUMN likes_count INTEGER NOT NULL DEFAULT 0`).run();
+  }
 
   const sortOrderMigrated = await db
     .prepare(`SELECT value FROM platform_settings WHERE key = '_internal_work_sort_order_migrated'`)
@@ -804,6 +838,7 @@ function mapWorkRow(row: Record<string, unknown>): WorkItem {
     original_url: String(row.original_url || ''),
     embed_url: String(row.embed_url || ''),
     media_mime: String(row.media_mime || ''),
+    intro_audio_url: String(row.intro_audio_url || ''),
     thumbnail_url: String(row.thumbnail_url || ''),
     gallery_urls: gallery,
     extra_media: extraMedia,
@@ -821,6 +856,7 @@ function mapWorkRow(row: Record<string, unknown>): WorkItem {
     embed_status: (row.embed_status as 'ok' | 'warning' | 'blocked') || 'ok',
     embed_note: String(row.embed_note || ''),
     views_count: Number(row.views_count || 0),
+    likes_count: Number(row.likes_count || 0),
     sort_order: Number(row.sort_order || 0),
     is_sample: Boolean(row.is_sample),
     created_at: String(row.created_at || ''),
@@ -1280,6 +1316,11 @@ function sanitizeWorkPayloadEdge(body: Record<string, unknown>) {
       ? body.publish_date.trim()
       : new Date().toISOString().slice(0, 10);
 
+  const introAudioRaw = typeof body.intro_audio_url === 'string' ? body.intro_audio_url.trim() : '';
+  if (introAudioRaw && !isSafeUrl(introAudioRaw)) {
+    return { error: 'رابط المقدمة الصوتية غير صالح (يجب أن يبدأ بـ https:// أو http://).' } as const;
+  }
+
   return {
     data: {
       title,
@@ -1294,6 +1335,7 @@ function sanitizeWorkPayloadEdge(body: Record<string, unknown>) {
       embed_url:
         typeof body.embed_url === 'string' && isSafeUrl(body.embed_url) ? body.embed_url.trim() : parsed.embedUrl,
       media_mime: typeof body.media_mime === 'string' ? body.media_mime : parsed.mediaMime,
+      intro_audio_url: contentType === 'audio' ? introAudioRaw : '',
       thumbnail_url:
         typeof body.thumbnail_url === 'string' && isSafeUrl(body.thumbnail_url)
           ? normalizeImageUrl(body.thumbnail_url)
@@ -1623,8 +1665,8 @@ export async function onRequest(context: EventContext): Promise<Response> {
       getCategoriesD1(db, true),
       getPublicSiteStatsD1(db),
       queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked'`, [], CUSTOM_WORK_ORDER_SQL, 8),
-      queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked'`, [], 'w.views_count DESC, w.id DESC', 6),
-      queryWorksD1(db, `WHERE w.status = 'published' AND w.featured = 1 AND w.embed_status != 'blocked'`, [], CUSTOM_WORK_ORDER_SQL, 6),
+      queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked'`, [], 'w.views_count DESC, w.id DESC', 8),
+      queryWorksD1(db, `WHERE w.status = 'published' AND w.featured = 1 AND w.embed_status != 'blocked'`, [], CUSTOM_WORK_ORDER_SQL, 8),
     ]);
 
     const radioIds = getCornerIdsFromList(categories, 'audio');
@@ -1639,16 +1681,16 @@ export async function onRequest(context: EventContext): Promise<Response> {
 
     const [radioCorner, artCorner, videoCorner, projectCorner] = await Promise.all([
       radioIds.length
-        ? queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${radioFilter.sql}`, radioFilter.params, CUSTOM_WORK_ORDER_SQL, 4)
+        ? queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${radioFilter.sql}`, radioFilter.params, CUSTOM_WORK_ORDER_SQL, 8)
         : Promise.resolve([]),
       artIds.length
-        ? queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${artFilter.sql}`, artFilter.params, CUSTOM_WORK_ORDER_SQL, 6)
+        ? queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${artFilter.sql}`, artFilter.params, CUSTOM_WORK_ORDER_SQL, 8)
         : Promise.resolve([]),
       videoIds.length
-        ? queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${videoFilter.sql}`, videoFilter.params, CUSTOM_WORK_ORDER_SQL, 4)
+        ? queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${videoFilter.sql}`, videoFilter.params, CUSTOM_WORK_ORDER_SQL, 8)
         : Promise.resolve([]),
       projectIds.length
-        ? queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${projectFilter.sql}`, projectFilter.params, CUSTOM_WORK_ORDER_SQL, 6)
+        ? queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${projectFilter.sql}`, projectFilter.params, CUSTOM_WORK_ORDER_SQL, 8)
         : Promise.resolve([]),
     ]);
 
@@ -1720,6 +1762,9 @@ export async function onRequest(context: EventContext): Promise<Response> {
         live_stream_url: settings.radio_live_stream_url,
         live_active: isSettingEnabled(settings.radio_live_active),
         jingle_url: settings.radio_jingle_url,
+        jingle_frequency: settings.radio_jingle_frequency || '1',
+        badge_visible: isSettingEnabled(settings.radio_badge_visible),
+        badge_text: settings.radio_badge_text || '98.4 FM • ON AIR',
         gdrive_audio_url: settings.radio_gdrive_audio_url,
         gdrive_only: externalOnly,
         pinned_below_announcement: settings.radio_pinned_below_announcement === '1',
@@ -1849,7 +1894,21 @@ export async function onRequest(context: EventContext): Promise<Response> {
     return jsonResponse({ items });
   }
 
-  // Public single work + view counter
+  // Public single work + view / like counters
+  const workLikeMatch = path.match(/^\/api\/public\/works\/(\d+)\/like$/);
+  if (method === 'POST' && workLikeMatch) {
+    const id = Number(workLikeMatch[1]);
+    await db
+      .prepare(`UPDATE work_items SET likes_count = likes_count + 1 WHERE id = ? AND status = 'published'`)
+      .bind(id)
+      .run();
+    const row = await db
+      .prepare('SELECT likes_count FROM work_items WHERE id = ?')
+      .bind(id)
+      .first<{ likes_count: number }>();
+    return jsonResponse({ ok: true, likes_count: Number(row?.likes_count || 0) });
+  }
+
   const workViewMatch = path.match(/^\/api\/public\/works\/(\d+)\/view$/);
   if (method === 'POST' && workViewMatch) {
     const id = Number(workViewMatch[1]);
@@ -1886,6 +1945,159 @@ export async function onRequest(context: EventContext): Promise<Response> {
       4
     );
     return jsonResponse({ item, related });
+  }
+
+  // Public Student Portfolio & Honor Roll
+  if (method === 'GET' && path === '/api/public/students') {
+    const settings = await getSettingsD1(db);
+    if (!isSettingEnabled(settings.privacy_show_student_name)) {
+      return jsonResponse({ privacy_hidden: true, honorRoll: [], student: null, works: [] });
+    }
+    const showGrade = isSettingEnabled(settings.privacy_show_grade_section);
+    const limitRaw = Number(settings.honor_roll_limit);
+    const limit = Number.isFinite(limitRaw) ? Math.max(3, Math.min(24, Math.floor(limitRaw))) : 6;
+    const studentNameQuery = (url.searchParams.get('name') || '').trim();
+
+    const allWorks = await queryWorksD1(
+      db,
+      `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND TRIM(w.student_name) != ''`,
+      [],
+      'w.publish_date DESC, w.id DESC'
+    );
+
+    const grouped = new Map<
+      string,
+      {
+        student_name: string;
+        grade_level: string;
+        class_section: string;
+        works_count: number;
+        total_views: number;
+        total_likes: number;
+        latest_thumbnail: string;
+        latest_title: string;
+        categories: Set<string>;
+        works: WorkItem[];
+      }
+    >();
+
+    for (const w of allWorks) {
+      const key = w.student_name.trim();
+      if (!key) continue;
+      let bucket = grouped.get(key);
+      if (!bucket) {
+        bucket = {
+          student_name: key,
+          grade_level: showGrade ? w.grade_level : '',
+          class_section: showGrade ? w.class_section : '',
+          works_count: 0,
+          total_views: 0,
+          total_likes: 0,
+          latest_thumbnail: w.thumbnail_url,
+          latest_title: w.title,
+          categories: new Set<string>(),
+          works: [],
+        };
+        grouped.set(key, bucket);
+      }
+      bucket.works_count += 1;
+      bucket.total_views += Number(w.views_count || 0);
+      bucket.total_likes += Number(w.likes_count || 0);
+      if (!bucket.latest_thumbnail && w.thumbnail_url) bucket.latest_thumbnail = w.thumbnail_url;
+      if (showGrade && !bucket.grade_level && w.grade_level) bucket.grade_level = w.grade_level;
+      if (showGrade && !bucket.class_section && w.class_section) bucket.class_section = w.class_section;
+      if (w.category_name) bucket.categories.add(w.category_name);
+      bucket.works.push(w);
+    }
+
+    const sortedEntries: HonorRollEntry[] = Array.from(grouped.values())
+      .sort(
+        (a, b) =>
+          b.works_count - a.works_count ||
+          b.total_likes - a.total_likes ||
+          b.total_views - a.total_views ||
+          a.student_name.localeCompare(b.student_name, 'ar')
+      )
+      .map((b) => ({
+        student_name: b.student_name,
+        grade_level: b.grade_level,
+        class_section: b.class_section,
+        works_count: b.works_count,
+        total_views: b.total_views,
+        total_likes: b.total_likes,
+        latest_thumbnail: b.latest_thumbnail,
+        latest_title: b.latest_title,
+        categories: Array.from(b.categories),
+      }));
+
+    const requestedBucket = studentNameQuery ? grouped.get(studentNameQuery) : undefined;
+    return jsonResponse({
+      privacy_hidden: false,
+      honorRoll: sortedEntries.slice(0, limit),
+      allStudents: sortedEntries,
+      student: requestedBucket
+        ? {
+            student_name: requestedBucket.student_name,
+            grade_level: requestedBucket.grade_level,
+            class_section: requestedBucket.class_section,
+            works_count: requestedBucket.works_count,
+            total_views: requestedBucket.total_views,
+            total_likes: requestedBucket.total_likes,
+            categories: Array.from(requestedBucket.categories),
+          }
+        : null,
+      works: requestedBucket ? requestedBucket.works : [],
+    });
+  }
+
+  // Public Radio Dedications & Suggestions
+  if (path === '/api/public/radio/requests') {
+    if (method === 'GET') {
+      const settings = await getSettingsD1(db);
+      if (!isSettingEnabled(settings.radio_requests_enabled) || !isSettingEnabled(settings.radio_requests_show_approved)) {
+        return jsonResponse({ items: [] });
+      }
+      const { results = [] } = await db
+        .prepare(
+          `SELECT id, sender_name, sender_role, request_type, target_person, message, status, admin_note, created_at
+           FROM radio_requests WHERE status = 'approved' ORDER BY id DESC LIMIT 16`
+        )
+        .all<RadioRequestItem>();
+      return jsonResponse({ items: results });
+    }
+    if (method === 'POST') {
+      const settings = await getSettingsD1(db);
+      if (!isSettingEnabled(settings.radio_requests_enabled)) {
+        return jsonResponse({ error: 'صندوق الإهداءات والاقتراحات معطل حالياً من الإعدادات.' }, 403);
+      }
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const senderName = typeof body.sender_name === 'string' ? body.sender_name.trim().slice(0, 80) : '';
+      const senderRole = typeof body.sender_role === 'string' ? body.sender_role.trim().slice(0, 60) : '';
+      const requestType = body.request_type === 'suggestion' ? 'suggestion' : 'dedication';
+      const targetPerson = typeof body.target_person === 'string' ? body.target_person.trim().slice(0, 80) : '';
+      const message = typeof body.message === 'string' ? body.message.trim().slice(0, 400) : '';
+      if (senderName.length < 2) {
+        return jsonResponse({ error: 'يرجى كتابة الاسم (حرفان على الأقل).' }, 400);
+      }
+      if (message.length < 3) {
+        return jsonResponse({ error: 'يرجى كتابة نص الإهداء أو الاقتراح.' }, 400);
+      }
+      const res = await db
+        .prepare(
+          `INSERT INTO radio_requests (sender_name, sender_role, request_type, target_person, message, status)
+           VALUES (?, ?, ?, ?, ?, 'pending')`
+        )
+        .bind(senderName, senderRole, requestType, targetPerson, message)
+        .run();
+      return jsonResponse(
+        {
+          ok: true,
+          id: res.meta?.last_row_id,
+          message: 'تم إرسال رسالتك إلى فريق الإذاعة والإدارة للمراجعة بنجاح.',
+        },
+        201
+      );
+    }
   }
 
   // Auth routes
@@ -2334,10 +2546,10 @@ export async function onRequest(context: EventContext): Promise<Response> {
       const insertSql = `
         INSERT INTO work_items (
           title, description, student_name, grade_level, class_section, publish_date,
-          content_type, source_method, original_url, embed_url, media_mime,
+          content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
           thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
           status, featured, embed_status, embed_note, sort_order, is_sample
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
       `;
 
       const stmts = prepared.map((entry) => {
@@ -2357,6 +2569,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
             d.original_url,
             d.embed_url,
             d.media_mime,
+            d.intro_audio_url,
             d.thumbnail_url,
             d.gallery_urls,
             d.extra_media,
@@ -2394,10 +2607,10 @@ export async function onRequest(context: EventContext): Promise<Response> {
         .prepare(`
           INSERT INTO work_items (
             title, description, student_name, grade_level, class_section, publish_date,
-            content_type, source_method, original_url, embed_url, media_mime,
+            content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
             thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
             status, featured, embed_status, embed_note, sort_order, is_sample
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
         `)
         .bind(
           d.title,
@@ -2411,6 +2624,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
           d.original_url,
           d.embed_url,
           d.media_mime,
+          d.intro_audio_url,
           d.thumbnail_url,
           d.gallery_urls,
           d.extra_media,
@@ -2479,7 +2693,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
             UPDATE work_items SET
               title = ?, description = ?, student_name = ?, grade_level = ?, class_section = ?,
               publish_date = ?, content_type = ?, source_method = ?, original_url = ?,
-              embed_url = ?, media_mime = ?, thumbnail_url = ?, gallery_urls = ?, extra_media = ?,
+              embed_url = ?, media_mime = ?, intro_audio_url = ?, thumbnail_url = ?, gallery_urls = ?, extra_media = ?,
               category_id = ?, subcategory_id = ?, extra_category_ids = ?, keywords = ?, status = ?, featured = ?,
               embed_status = ?, embed_note = ?, sort_order = ?, updated_at = datetime('now')
             WHERE id = ?
@@ -2496,6 +2710,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
             d.original_url,
             d.embed_url,
             d.media_mime,
+            d.intro_audio_url,
             d.thumbnail_url,
             d.gallery_urls,
             d.extra_media,
@@ -2834,6 +3049,75 @@ export async function onRequest(context: EventContext): Promise<Response> {
                 trimmed = 'grid';
               }
             }
+            if (k === 'announcement_speed') {
+              if (!VALID_ANNOUNCEMENT_SPEEDS.includes(trimmed as (typeof VALID_ANNOUNCEMENT_SPEEDS)[number])) {
+                trimmed = 'normal';
+              }
+            }
+            if (k === 'home_section_limit') {
+              if (!VALID_HOME_SECTION_LIMITS.includes(trimmed as (typeof VALID_HOME_SECTION_LIMITS)[number])) {
+                trimmed = '4';
+              }
+            }
+            if (k === 'radio_jingle_frequency') {
+              if (!VALID_JINGLE_FREQUENCIES.includes(trimmed as (typeof VALID_JINGLE_FREQUENCIES)[number])) {
+                trimmed = '1';
+              }
+            }
+            if (k === 'honor_roll_style') {
+              if (!VALID_HONOR_ROLL_STYLES.includes(trimmed as (typeof VALID_HONOR_ROLL_STYLES)[number])) {
+                trimmed = 'podium';
+              }
+            }
+            if (k === 'honor_roll_placement') {
+              if (!VALID_HONOR_ROLL_PLACEMENTS.includes(trimmed as (typeof VALID_HONOR_ROLL_PLACEMENTS)[number])) {
+                trimmed = 'home_bottom';
+              }
+            }
+            if (k === 'events_style') {
+              if (!VALID_EVENTS_STYLES.includes(trimmed as (typeof VALID_EVENTS_STYLES)[number])) {
+                trimmed = 'banner';
+              }
+            }
+            if (k === 'events_placement') {
+              if (!VALID_EVENTS_PLACEMENTS.includes(trimmed as (typeof VALID_EVENTS_PLACEMENTS)[number])) {
+                trimmed = 'home_top';
+              }
+            }
+            if (k === 'radio_requests_placement') {
+              if (
+                !VALID_RADIO_REQUESTS_PLACEMENTS.includes(
+                  trimmed as (typeof VALID_RADIO_REQUESTS_PLACEMENTS)[number]
+                )
+              ) {
+                trimmed = 'radio_bottom';
+              }
+            }
+            if (k === 'radio_requests_style') {
+              if (!VALID_RADIO_REQUESTS_STYLES.includes(trimmed as (typeof VALID_RADIO_REQUESTS_STYLES)[number])) {
+                trimmed = 'card';
+              }
+            }
+            if (k === 'radio_schedule_placement') {
+              if (
+                !VALID_RADIO_SCHEDULE_PLACEMENTS.includes(
+                  trimmed as (typeof VALID_RADIO_SCHEDULE_PLACEMENTS)[number]
+                )
+              ) {
+                trimmed = 'below_player';
+              }
+            }
+            if (k === 'radio_schedule_style') {
+              if (!VALID_RADIO_SCHEDULE_STYLES.includes(trimmed as (typeof VALID_RADIO_SCHEDULE_STYLES)[number])) {
+                trimmed = 'grid';
+              }
+            }
+            if (k === 'events_calendar_json') {
+              trimmed = JSON.stringify(parseEventsCalendarJson(trimmed || '[]'));
+            }
+            if (k === 'radio_schedule_json') {
+              trimmed = JSON.stringify(parseRadioScheduleJson(trimmed || '[]'));
+            }
             stmts.push(
               db
                 .prepare(
@@ -2846,6 +3130,247 @@ export async function onRequest(context: EventContext): Promise<Response> {
         if (stmts.length) await db.batch(stmts);
         return jsonResponse({ settings: await getSettingsD1(db) });
       }
+    }
+
+    // Admin Radio Requests
+    if (method === 'GET' && path === '/api/admin/radio-requests') {
+      const { results = [] } = await db
+        .prepare(
+          `SELECT id, sender_name, sender_role, request_type, target_person, message, status, admin_note, created_at
+           FROM radio_requests ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, id DESC LIMIT 120`
+        )
+        .all<RadioRequestItem>();
+      return jsonResponse({ items: results });
+    }
+
+    const radioReqIdMatch = path.match(/^\/api\/admin\/radio-requests\/(\d+)$/);
+    if (radioReqIdMatch) {
+      if (!hasPermissionD1(auth, 'manage_settings')) {
+        return jsonResponse({ error: 'ليس لديك صلاحية إدارة طلبات الإذاعة.' }, 403);
+      }
+      const id = Number(radioReqIdMatch[1]);
+      if (method === 'PATCH') {
+        const body = (await request.json().catch(() => ({}))) as { status?: string; admin_note?: string };
+        const status = body.status || '';
+        const adminNote = typeof body.admin_note === 'string' ? body.admin_note.trim().slice(0, 200) : '';
+        if (!['pending', 'approved', 'rejected'].includes(status)) {
+          return jsonResponse({ error: 'بيانات الحالة غير صالحة.' }, 400);
+        }
+        const res = await db
+          .prepare(`UPDATE radio_requests SET status = ?, admin_note = ? WHERE id = ?`)
+          .bind(status, adminNote, id)
+          .run();
+        if (!res.meta?.changes) return jsonResponse({ error: 'الرسالة غير موجودة.' }, 404);
+        const updated = await db.prepare('SELECT * FROM radio_requests WHERE id = ?').bind(id).first();
+        return jsonResponse({ item: updated });
+      }
+      if (method === 'DELETE') {
+        const res = await db.prepare('DELETE FROM radio_requests WHERE id = ?').bind(id).run();
+        if (!res.meta?.changes) return jsonResponse({ error: 'الرسالة غير موجودة.' }, 404);
+        return jsonResponse({ ok: true });
+      }
+    }
+
+    // Admin Backup Export & Restore
+    if (method === 'GET' && path === '/api/admin/backup/export') {
+      if (!hasPermissionD1(auth, 'manage_settings')) {
+        return jsonResponse({ error: 'ليس لديك صلاحية تصدير النسخ الاحتياطية.' }, 403);
+      }
+      const [settings, catRes, works, reqRes] = await Promise.all([
+        getSettingsD1(db),
+        db
+          .prepare('SELECT id, name, slug, parent_id, description, sort_order, created_at FROM categories ORDER BY id ASC')
+          .all<Record<string, unknown>>(),
+        queryWorksD1(db, '', [], 'w.id ASC'),
+        db
+          .prepare('SELECT id, sender_name, sender_role, request_type, target_person, message, status, admin_note, created_at FROM radio_requests ORDER BY id ASC')
+          .all<Record<string, unknown>>(),
+      ]);
+      return jsonResponse({
+        format: 'alhassan-platform-backup-v1',
+        version: 1,
+        exported_at: new Date().toISOString(),
+        settings,
+        categories: catRes.results || [],
+        works,
+        radio_requests: reqRes.results || [],
+      });
+    }
+
+    if (method === 'POST' && path === '/api/admin/backup/restore') {
+      if (!hasPermissionD1(auth, 'manage_settings')) {
+        return jsonResponse({ error: 'ليس لديك صلاحية استعادة النسخ الاحتياطية.' }, 403);
+      }
+      const backup = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!backup || typeof backup !== 'object' || backup.format !== 'alhassan-platform-backup-v1') {
+        return jsonResponse({ error: 'ملف النسخة الاحتياطية غير صالح أو غير متوافق مع صيغة المنصة.' }, 400);
+      }
+      const incomingSettings =
+        backup.settings && typeof backup.settings === 'object' ? (backup.settings as Record<string, unknown>) : {};
+      const incomingCats = Array.isArray(backup.categories) ? backup.categories : [];
+      const incomingWorks = Array.isArray(backup.works) ? backup.works : [];
+      const incomingRequests = Array.isArray(backup.radio_requests) ? backup.radio_requests : [];
+
+      const settingStmts: D1PreparedStatement[] = [];
+      for (const key of SETTING_KEYS) {
+        const val = incomingSettings[key];
+        if (typeof val === 'string') {
+          settingStmts.push(
+            db
+              .prepare(
+                'INSERT INTO platform_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+              )
+              .bind(key, val)
+          );
+        }
+      }
+      if (settingStmts.length) await db.batch(settingStmts);
+
+      const catIdMap = new Map<number, number>();
+      if (incomingCats.length > 0) {
+        await db.batch([db.prepare('DELETE FROM work_items'), db.prepare('DELETE FROM categories')]);
+        const roots = incomingCats.filter((c: Record<string, unknown>) => !c?.parent_id);
+        const children = incomingCats.filter((c: Record<string, unknown>) => Boolean(c?.parent_id));
+
+        for (const rawCat of roots) {
+          const c = rawCat as Record<string, unknown>;
+          const oldId = Number(c.id);
+          const name = typeof c.name === 'string' && c.name.trim() ? c.name.trim() : 'تصنيف';
+          const slug =
+            typeof c.slug === 'string' && c.slug.trim()
+              ? c.slug.trim()
+              : `cat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const r = await db
+            .prepare('INSERT INTO categories (name, slug, parent_id, description, sort_order) VALUES (?, ?, NULL, ?, ?)')
+            .bind(name, slug, typeof c.description === 'string' ? c.description : '', Number(c.sort_order) || 0)
+            .run();
+          if (Number.isInteger(oldId) && oldId > 0 && r.meta?.last_row_id) {
+            catIdMap.set(oldId, Number(r.meta.last_row_id));
+          }
+        }
+        for (const rawCat of children) {
+          const c = rawCat as Record<string, unknown>;
+          const oldId = Number(c.id);
+          const mappedParent = catIdMap.get(Number(c.parent_id)) ?? null;
+          const name = typeof c.name === 'string' && c.name.trim() ? c.name.trim() : 'تصنيف فرعي';
+          const slug =
+            typeof c.slug === 'string' && c.slug.trim()
+              ? c.slug.trim()
+              : `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const r = await db
+            .prepare('INSERT INTO categories (name, slug, parent_id, description, sort_order) VALUES (?, ?, ?, ?, ?)')
+            .bind(name, slug, mappedParent, typeof c.description === 'string' ? c.description : '', Number(c.sort_order) || 0)
+            .run();
+          if (Number.isInteger(oldId) && oldId > 0 && r.meta?.last_row_id) {
+            catIdMap.set(oldId, Number(r.meta.last_row_id));
+          }
+        }
+      }
+
+      const fallbackCatRow = await db.prepare('SELECT id FROM categories ORDER BY id ASC LIMIT 1').first<{ id: number }>();
+      const fallbackCatId = Number(fallbackCatRow?.id || 1);
+
+      if (incomingWorks.length > 0 && fallbackCatId > 0) {
+        const workStmts: D1PreparedStatement[] = [db.prepare('DELETE FROM work_items')];
+        for (const rawWork of incomingWorks) {
+          const w = rawWork as Record<string, unknown>;
+          const mappedCatId = catIdMap.get(Number(w.category_id)) || Number(w.category_id) || fallbackCatId;
+          const mappedSubId =
+            w.subcategory_id !== null && w.subcategory_id !== undefined
+              ? catIdMap.get(Number(w.subcategory_id)) || null
+              : null;
+          const extraCatIds = Array.isArray(w.extra_category_ids)
+            ? w.extra_category_ids.map((n) => catIdMap.get(Number(n)) || Number(n)).filter((n) => Number.isInteger(n) && n > 0)
+            : [];
+          const sanitized = sanitizeWorkPayloadEdge({
+            ...w,
+            category_id: mappedCatId,
+            subcategory_id: mappedSubId,
+            extra_category_ids: extraCatIds,
+          });
+          if ('error' in sanitized) continue;
+          const d = sanitized.data;
+          workStmts.push(
+            db
+              .prepare(`
+                INSERT INTO work_items (
+                  title, description, student_name, grade_level, class_section, publish_date,
+                  content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
+                  thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids,
+                  keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, is_sample
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              `)
+              .bind(
+                d.title,
+                d.description,
+                d.student_name,
+                d.grade_level,
+                d.class_section,
+                d.publish_date,
+                d.content_type,
+                d.source_method,
+                d.original_url,
+                d.embed_url,
+                d.media_mime,
+                d.intro_audio_url,
+                d.thumbnail_url,
+                d.gallery_urls,
+                d.extra_media,
+                d.category_id,
+                d.subcategory_id,
+                d.extra_category_ids,
+                d.keywords,
+                d.status,
+                d.featured,
+                d.embed_status,
+                d.embed_note,
+                Math.max(0, Number(w.views_count) || 0),
+                Math.max(0, Number(w.likes_count) || 0),
+                d.sort_order,
+                w.is_sample ? 1 : 0
+              )
+          );
+        }
+        await db.batch(workStmts);
+      }
+
+      if (incomingRequests.length > 0) {
+        const reqStmts: D1PreparedStatement[] = [db.prepare('DELETE FROM radio_requests')];
+        for (const rawReq of incomingRequests) {
+          const rr = rawReq as Record<string, unknown>;
+          const sName = typeof rr.sender_name === 'string' ? rr.sender_name.trim().slice(0, 80) : '';
+          const msg = typeof rr.message === 'string' ? rr.message.trim().slice(0, 400) : '';
+          if (!sName || !msg) continue;
+          const status = ['pending', 'approved', 'rejected'].includes(String(rr.status))
+            ? String(rr.status)
+            : 'pending';
+          reqStmts.push(
+            db
+              .prepare(
+                `INSERT INTO radio_requests (sender_name, sender_role, request_type, target_person, message, status, admin_note)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)`
+              )
+              .bind(
+                sName,
+                typeof rr.sender_role === 'string' ? rr.sender_role.trim().slice(0, 60) : '',
+                rr.request_type === 'suggestion' ? 'suggestion' : 'dedication',
+                typeof rr.target_person === 'string' ? rr.target_person.trim().slice(0, 80) : '',
+                msg,
+                status,
+                typeof rr.admin_note === 'string' ? rr.admin_note.trim().slice(0, 200) : ''
+              )
+          );
+        }
+        await db.batch(reqStmts);
+      }
+
+      return jsonResponse({
+        ok: true,
+        restored_categories: incomingCats.length,
+        restored_works: incomingWorks.length,
+        restored_requests: incomingRequests.length,
+        settings: await getSettingsD1(db),
+      });
     }
   }
 

@@ -37,6 +37,9 @@ interface RadioContextValue {
   jingleLabel: string;
   muted: boolean;
   volume: number;
+  playbackRate: number;
+  sleepTimerMinutes: number | null;
+  sleepRemainingSec: number | null;
   currentTime: number;
   duration: number;
   errorMessage: string;
@@ -49,6 +52,8 @@ interface RadioContextValue {
   switchMode: (nextMode: RadioMode) => Promise<void>;
   toggleMute: () => void;
   setVolume: (val: number) => void;
+  setPlaybackRate: (rate: number) => void;
+  setSleepTimer: (minutes: number | null) => void;
   seekTo: (sec: number) => void;
   refreshRadioFeed: () => Promise<void>;
 }
@@ -83,6 +88,9 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
   const [jingleLabel, setJingleLabel] = useState('');
   const [muted, setMuted] = useState(false);
   const [volume, setVolumeState] = useState(0.85);
+  const [playbackRate, setPlaybackRateState] = useState(1);
+  const [sleepTimerMinutes, setSleepTimerMinutesState] = useState<number | null>(null);
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [errorMessage, setErrorMessage] = useState('');
@@ -101,6 +109,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
   const activeJingleRef = useRef<{ item: RadioJingleItem; seq: number } | null>(null);
   const lastJingleIdRef = useRef<string | null>(null);
   const jingleSeqRef = useRef(0);
+  const tracksSinceJingleRef = useRef(0);
   const queueRef = useRef<RadioTrack[]>([]);
   const currentIndexRef = useRef(0);
 
@@ -167,12 +176,29 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
     if (audioRef.current) {
       audioRef.current.volume = volume;
       audioRef.current.muted = muted;
+      audioRef.current.playbackRate = playbackRate;
     }
     if (ytIframeRef.current) {
       sendYouTubeAudioCommand(ytIframeRef.current, 'setVolume', [Math.round(volume * 100)]);
       sendYouTubeAudioCommand(ytIframeRef.current, muted ? 'mute' : 'unMute');
     }
-  }, [volume, muted, currentTrack?.youtubeId, playing, activeJingle]);
+  }, [volume, muted, playbackRate, currentTrack?.youtubeId, playing, activeJingle]);
+
+  useEffect(() => {
+    if (sleepRemainingSec === null) return;
+    if (sleepRemainingSec <= 0) {
+      if (audioRef.current) audioRef.current.pause();
+      if (ytIframeRef.current) sendYouTubeAudioCommand(ytIframeRef.current, 'pauseVideo');
+      setPlaying(false);
+      setSleepTimerMinutesState(null);
+      setSleepRemainingSec(null);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setSleepRemainingSec((prev) => (prev === null ? null : Math.max(0, prev - 1)));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [sleepRemainingSec]);
 
   const pickRandomJingle = useCallback((): RadioJingleItem | null => {
     const list = jinglesRef.current;
@@ -257,17 +283,25 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
     if (modeRef.current !== 'archive' || !playingRef.current) return;
     // If an ad jingle just finished, advance to next random radio audio track
     if (activeJingleRef.current) {
+      tracksSinceJingleRef.current = 0;
       advanceToNextTrack({ delta: 1, autoStart: true });
       return;
     }
-    // Otherwise, play a random ad jingle from radio_jingle_url before next track
+    tracksSinceJingleRef.current += 1;
+    const freq = Math.max(1, Math.min(3, Number(settings.radio_jingle_frequency) || 1));
+    if (tracksSinceJingleRef.current < freq) {
+      advanceToNextTrack({ delta: 1, withSynthBumper: false, autoStart: true });
+      return;
+    }
+    tracksSinceJingleRef.current = 0;
+    // Play a random ad jingle from radio_jingle_url before next track
     if (jinglesRef.current.length > 0) {
       startRandomAdJingle();
       return;
     }
     // Fallback to built-in synth stinger between tracks if enabled
     advanceToNextTrack({ delta: 1, withSynthBumper: effectsEnabled, autoStart: true });
-  }, [advanceToNextTrack, effectsEnabled, startRandomAdJingle]);
+  }, [advanceToNextTrack, effectsEnabled, settings.radio_jingle_frequency, startRandomAdJingle]);
 
   const playNext = useCallback(
     async (withTuningEffect = true) => {
@@ -480,6 +514,25 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
     if (clamped > 0) setMuted(false);
   }, []);
 
+  const setPlaybackRate = useCallback((nextRate: number) => {
+    const allowed = [0.75, 1, 1.25, 1.5, 2];
+    const valid = allowed.includes(nextRate) ? nextRate : 1;
+    setPlaybackRateState(valid);
+    if (audioRef.current) {
+      audioRef.current.playbackRate = valid;
+    }
+  }, []);
+
+  const setSleepTimer = useCallback((minutes: number | null) => {
+    if (!minutes || minutes <= 0) {
+      setSleepTimerMinutesState(null);
+      setSleepRemainingSec(null);
+      return;
+    }
+    setSleepTimerMinutesState(minutes);
+    setSleepRemainingSec(Math.round(minutes * 60));
+  }, []);
+
   const seekTo = useCallback(
     (sec: number) => {
       if (audioRef.current && !currentTrack?.youtubeId && !activeJingleRef.current && modeRef.current === 'archive') {
@@ -514,6 +567,9 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       jingleLabel,
       muted,
       volume,
+      playbackRate,
+      sleepTimerMinutes,
+      sleepRemainingSec,
       currentTime,
       duration,
       errorMessage,
@@ -526,6 +582,8 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       switchMode,
       toggleMute,
       setVolume,
+      setPlaybackRate,
+      setSleepTimer,
       seekTo,
       refreshRadioFeed,
     }),
@@ -546,6 +604,9 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       jingleLabel,
       muted,
       volume,
+      playbackRate,
+      sleepTimerMinutes,
+      sleepRemainingSec,
       currentTime,
       duration,
       errorMessage,
@@ -557,6 +618,8 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       switchMode,
       toggleMute,
       setVolume,
+      setPlaybackRate,
+      setSleepTimer,
       seekTo,
       refreshRadioFeed,
     ]

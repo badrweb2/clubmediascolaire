@@ -306,6 +306,10 @@ export function parseMediaUrlClient(
   };
 }
 
+export function buildGdriveAudioProxyUrl(fileId: string): string {
+  return `/api/public/gdrive-audio/${encodeURIComponent(fileId.trim())}`;
+}
+
 export function formatArabicDate(isoDate: string): string {
   if (!isoDate) return '';
   try {

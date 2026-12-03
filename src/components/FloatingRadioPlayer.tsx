@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Disc3,
   Maximize2,
+  Moon,
   Pause,
   Play,
   Radio,
@@ -74,6 +75,7 @@ export function FloatingRadioPlayer({
     errorMessage,
     gdriveFallbackUrl,
     collapsed,
+    sleepRemainingSec,
     setCollapsed,
     togglePlay,
     playNext,
@@ -310,6 +312,17 @@ export function FloatingRadioPlayer({
               {mode === 'archive' && duration > 0 && (
                 <span className={`hidden md:inline text-[11px] font-mono tabular-nums px-1.5 ${theme.subText}`} dir="ltr">
                   {formatSecs(currentTime)} / {formatSecs(duration)}
+                </span>
+              )}
+
+              {sleepRemainingSec !== null && sleepRemainingSec > 0 && (
+                <span
+                  title="مؤقت الإيقاف التلقائي"
+                  className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-300 text-[10px] font-mono tabular-nums"
+                  dir="ltr"
+                >
+                  <Moon className="w-3 h-3" />
+                  <span>{formatSecs(sleepRemainingSec)}</span>
                 </span>
               )}
 

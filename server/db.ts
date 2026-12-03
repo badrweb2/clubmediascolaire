@@ -58,6 +58,7 @@ export function initDatabase(): void {
       original_url TEXT NOT NULL,
       embed_url TEXT NOT NULL,
       media_mime TEXT NOT NULL DEFAULT '',
+      intro_audio_url TEXT NOT NULL DEFAULT '',
       thumbnail_url TEXT NOT NULL DEFAULT '',
       gallery_urls TEXT NOT NULL DEFAULT '[]',
       extra_media TEXT NOT NULL DEFAULT '[]',
@@ -70,6 +71,7 @@ export function initDatabase(): void {
       embed_status TEXT NOT NULL DEFAULT 'ok',
       embed_note TEXT NOT NULL DEFAULT '',
       views_count INTEGER NOT NULL DEFAULT 0,
+      likes_count INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL DEFAULT 0,
       is_sample INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -81,6 +83,18 @@ export function initDatabase(): void {
       visit_date TEXT NOT NULL DEFAULT (date('now')),
       path TEXT NOT NULL DEFAULT '/',
       visitor_hash TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS radio_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sender_name TEXT NOT NULL,
+      sender_role TEXT NOT NULL DEFAULT '',
+      request_type TEXT NOT NULL DEFAULT 'dedication',
+      target_person TEXT NOT NULL DEFAULT '',
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      admin_note TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
@@ -137,6 +151,12 @@ function ensureWorkSortOrderColumn(): void {
   }
   if (!cols.some((c) => c.name === 'extra_category_ids')) {
     db.exec(`ALTER TABLE work_items ADD COLUMN extra_category_ids TEXT NOT NULL DEFAULT '[]';`);
+  }
+  if (!cols.some((c) => c.name === 'intro_audio_url')) {
+    db.exec(`ALTER TABLE work_items ADD COLUMN intro_audio_url TEXT NOT NULL DEFAULT '';`);
+  }
+  if (!cols.some((c) => c.name === 'likes_count')) {
+    db.exec(`ALTER TABLE work_items ADD COLUMN likes_count INTEGER NOT NULL DEFAULT 0;`);
   }
   const flag = db
     .prepare(`SELECT value FROM platform_settings WHERE key = '_internal_work_sort_order_migrated'`)
@@ -660,6 +680,7 @@ export function mapWorkRow(row: Record<string, unknown>): WorkItem {
     original_url: String(row.original_url || ''),
     embed_url: String(row.embed_url || ''),
     media_mime: String(row.media_mime || ''),
+    intro_audio_url: String(row.intro_audio_url || ''),
     thumbnail_url: String(row.thumbnail_url || ''),
     gallery_urls: gallery,
     extra_media: extraMedia,
@@ -674,6 +695,7 @@ export function mapWorkRow(row: Record<string, unknown>): WorkItem {
     embed_status: (row.embed_status as 'ok' | 'warning' | 'blocked') || 'ok',
     embed_note: String(row.embed_note || ''),
     views_count: Number(row.views_count || 0),
+    likes_count: Number(row.likes_count || 0),
     sort_order: Number(row.sort_order || 0),
     is_sample: Boolean(row.is_sample),
     created_at: String(row.created_at || ''),

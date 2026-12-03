@@ -36,12 +36,25 @@ import { isValidMultiUrlInput, parseMultiUrlInput } from './src/lib/gdriveFolder
 import {
   ALL_ADMIN_PERMISSIONS,
   SETTING_KEYS,
+  VALID_ANNOUNCEMENT_SPEEDS,
+  VALID_EVENTS_PLACEMENTS,
+  VALID_EVENTS_STYLES,
   VALID_GALLERY_LAYOUT_MODES,
+  VALID_HOME_SECTION_LIMITS,
+  VALID_HONOR_ROLL_PLACEMENTS,
+  VALID_HONOR_ROLL_STYLES,
+  VALID_JINGLE_FREQUENCIES,
+  VALID_RADIO_REQUESTS_PLACEMENTS,
+  VALID_RADIO_REQUESTS_STYLES,
+  VALID_RADIO_SCHEDULE_PLACEMENTS,
+  VALID_RADIO_SCHEDULE_STYLES,
   VALID_RADIO_THEMES,
   VALID_SOCIAL_ICONS,
   VALID_UI_SOUND_PRESETS,
   isSafeSocialUrl,
   isSettingEnabled,
+  parseEventsCalendarJson,
+  parseRadioScheduleJson,
 } from './src/lib/settingsDefaults.ts';
 import {
   assemblePublicRadioTracks,
@@ -52,7 +65,16 @@ import {
   selectRadioCategoryIds,
 } from './src/lib/radioFeed.ts';
 import { isSafeBackgroundValue, normalizeBackgroundValue } from './src/lib/themePresets.ts';
-import type { AdminUserSummary, ContentType, ExtraMediaItem, PublishStatus, SourceMethod, WorkItem } from './src/types.ts';
+import type {
+  AdminUserSummary,
+  ContentType,
+  ExtraMediaItem,
+  HonorRollEntry,
+  PublishStatus,
+  RadioRequestItem,
+  SourceMethod,
+  WorkItem,
+} from './src/types.ts';
 
 initDatabase();
 
@@ -192,13 +214,13 @@ app.get('/api/public/bootstrap', (_req, res) => {
     `WHERE w.status = 'published' AND w.embed_status != 'blocked'`,
     [],
     'w.views_count DESC, w.id DESC',
-    6
+    8
   );
   const featured = queryWorksWithJoins(
     `WHERE w.status = 'published' AND w.featured = 1 AND w.embed_status != 'blocked'`,
     [],
     CUSTOM_WORK_ORDER_SQL,
-    6
+    8
   );
   const radioIds = getCornerCategoryIds('audio');
   const radioFilter = buildCategoryFilterSql(radioIds);
@@ -207,7 +229,7 @@ app.get('/api/public/bootstrap', (_req, res) => {
         `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${radioFilter.sql}`,
         radioFilter.params,
         CUSTOM_WORK_ORDER_SQL,
-        4
+        8
       )
     : [];
 
@@ -218,7 +240,7 @@ app.get('/api/public/bootstrap', (_req, res) => {
         `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${artFilter.sql}`,
         artFilter.params,
         CUSTOM_WORK_ORDER_SQL,
-        6
+        8
       )
     : [];
 
@@ -229,7 +251,7 @@ app.get('/api/public/bootstrap', (_req, res) => {
         `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${videoFilter.sql}`,
         videoFilter.params,
         CUSTOM_WORK_ORDER_SQL,
-        4
+        8
       )
     : [];
 
@@ -240,7 +262,7 @@ app.get('/api/public/bootstrap', (_req, res) => {
         `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${projectFilter.sql}`,
         projectFilter.params,
         CUSTOM_WORK_ORDER_SQL,
-        6
+        8
       )
     : [];
 
@@ -315,6 +337,9 @@ app.get('/api/public/radio', async (_req, res) => {
       live_stream_url: settings.radio_live_stream_url,
       live_active: isSettingEnabled(settings.radio_live_active),
       jingle_url: settings.radio_jingle_url,
+      jingle_frequency: settings.radio_jingle_frequency || '1',
+      badge_visible: isSettingEnabled(settings.radio_badge_visible),
+      badge_text: settings.radio_badge_text || '98.4 FM • ON AIR',
       gdrive_audio_url: settings.radio_gdrive_audio_url,
       gdrive_only: externalOnly,
       pinned_below_announcement: settings.radio_pinned_below_announcement === '1',
@@ -512,6 +537,182 @@ app.post('/api/public/works/:id/view', (req, res) => {
     .prepare('SELECT views_count FROM work_items WHERE id = ?')
     .get(id) as { views_count: number } | undefined;
   res.json({ ok: result.changes > 0, views_count: Number(row?.views_count || 0) });
+});
+
+app.post('/api/public/works/:id/like', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'معرف الإنتاج غير صالح.' });
+    return;
+  }
+  const result = db
+    .prepare(`UPDATE work_items SET likes_count = likes_count + 1 WHERE id = ? AND status = 'published'`)
+    .run(id);
+  const row = db
+    .prepare('SELECT likes_count FROM work_items WHERE id = ?')
+    .get(id) as { likes_count: number } | undefined;
+  res.json({ ok: result.changes > 0, likes_count: Number(row?.likes_count || 0) });
+});
+
+app.get('/api/public/students', (req, res) => {
+  const settings = getSettings();
+  if (!isSettingEnabled(settings.privacy_show_student_name)) {
+    res.json({ privacy_hidden: true, honorRoll: [], student: null, works: [] });
+    return;
+  }
+
+  const showGrade = isSettingEnabled(settings.privacy_show_grade_section);
+  const limitRaw = Number(settings.honor_roll_limit);
+  const limit = Number.isFinite(limitRaw) ? Math.max(3, Math.min(24, Math.floor(limitRaw))) : 6;
+  const studentNameQuery = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+
+  const allWorks = queryWorksWithJoins(
+    `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND TRIM(w.student_name) != ''`,
+    [],
+    'w.publish_date DESC, w.id DESC'
+  );
+
+  const grouped = new Map<
+    string,
+    {
+      student_name: string;
+      grade_level: string;
+      class_section: string;
+      works_count: number;
+      total_views: number;
+      total_likes: number;
+      latest_thumbnail: string;
+      latest_title: string;
+      categories: Set<string>;
+      works: WorkItem[];
+    }
+  >();
+
+  for (const w of allWorks) {
+    const key = w.student_name.trim();
+    if (!key) continue;
+    let bucket = grouped.get(key);
+    if (!bucket) {
+      bucket = {
+        student_name: key,
+        grade_level: showGrade ? w.grade_level : '',
+        class_section: showGrade ? w.class_section : '',
+        works_count: 0,
+        total_views: 0,
+        total_likes: 0,
+        latest_thumbnail: w.thumbnail_url,
+        latest_title: w.title,
+        categories: new Set<string>(),
+        works: [],
+      };
+      grouped.set(key, bucket);
+    }
+    bucket.works_count += 1;
+    bucket.total_views += Number(w.views_count || 0);
+    bucket.total_likes += Number(w.likes_count || 0);
+    if (!bucket.latest_thumbnail && w.thumbnail_url) {
+      bucket.latest_thumbnail = w.thumbnail_url;
+    }
+    if (showGrade && !bucket.grade_level && w.grade_level) {
+      bucket.grade_level = w.grade_level;
+    }
+    if (showGrade && !bucket.class_section && w.class_section) {
+      bucket.class_section = w.class_section;
+    }
+    if (w.category_name) bucket.categories.add(w.category_name);
+    bucket.works.push(w);
+  }
+
+  const sortedEntries: HonorRollEntry[] = Array.from(grouped.values())
+    .sort(
+      (a, b) =>
+        b.works_count - a.works_count ||
+        b.total_likes - a.total_likes ||
+        b.total_views - a.total_views ||
+        a.student_name.localeCompare(b.student_name, 'ar')
+    )
+    .map((b) => ({
+      student_name: b.student_name,
+      grade_level: b.grade_level,
+      class_section: b.class_section,
+      works_count: b.works_count,
+      total_views: b.total_views,
+      total_likes: b.total_likes,
+      latest_thumbnail: b.latest_thumbnail,
+      latest_title: b.latest_title,
+      categories: Array.from(b.categories),
+    }));
+
+  const requestedBucket = studentNameQuery ? grouped.get(studentNameQuery) : undefined;
+
+  res.json({
+    privacy_hidden: false,
+    honorRoll: sortedEntries.slice(0, limit),
+    allStudents: sortedEntries,
+    student: requestedBucket
+      ? {
+          student_name: requestedBucket.student_name,
+          grade_level: requestedBucket.grade_level,
+          class_section: requestedBucket.class_section,
+          works_count: requestedBucket.works_count,
+          total_views: requestedBucket.total_views,
+          total_likes: requestedBucket.total_likes,
+          categories: Array.from(requestedBucket.categories),
+        }
+      : null,
+    works: requestedBucket ? requestedBucket.works : [],
+  });
+});
+
+app.get('/api/public/radio/requests', (_req, res) => {
+  const settings = getSettings();
+  if (!isSettingEnabled(settings.radio_requests_enabled) || !isSettingEnabled(settings.radio_requests_show_approved)) {
+    res.json({ items: [] });
+    return;
+  }
+  const rows = db
+    .prepare(
+      `SELECT id, sender_name, sender_role, request_type, target_person, message, status, admin_note, created_at
+       FROM radio_requests WHERE status = 'approved' ORDER BY id DESC LIMIT 16`
+    )
+    .all() as unknown as RadioRequestItem[];
+  res.json({ items: rows });
+});
+
+app.post('/api/public/radio/requests', (req, res) => {
+  const settings = getSettings();
+  if (!isSettingEnabled(settings.radio_requests_enabled)) {
+    res.status(403).json({ error: 'صندوق الإهداءات والاقتراحات معطل حالياً من الإعدادات.' });
+    return;
+  }
+  const senderName = typeof req.body?.sender_name === 'string' ? req.body.sender_name.trim().slice(0, 80) : '';
+  const senderRole = typeof req.body?.sender_role === 'string' ? req.body.sender_role.trim().slice(0, 60) : '';
+  const requestType = req.body?.request_type === 'suggestion' ? 'suggestion' : 'dedication';
+  const targetPerson =
+    typeof req.body?.target_person === 'string' ? req.body.target_person.trim().slice(0, 80) : '';
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 400) : '';
+
+  if (senderName.length < 2) {
+    res.status(400).json({ error: 'يرجى كتابة الاسم (حرفان على الأقل).' });
+    return;
+  }
+  if (message.length < 3) {
+    res.status(400).json({ error: 'يرجى كتابة نص الإهداء أو الاقتراح.' });
+    return;
+  }
+
+  const result = db
+    .prepare(
+      `INSERT INTO radio_requests (sender_name, sender_role, request_type, target_person, message, status)
+       VALUES (?, ?, ?, ?, ?, 'pending')`
+    )
+    .run(senderName, senderRole, requestType, targetPerson, message);
+
+  res.status(201).json({
+    ok: true,
+    id: Number(result.lastInsertRowid),
+    message: 'تم إرسال رسالتك إلى فريق الإذاعة والإدارة للمراجعة بنجاح.',
+  });
 });
 
 // ---------- Authentication Endpoints ----------
@@ -1043,6 +1244,11 @@ function sanitizeWorkPayload(body: Record<string, unknown>) {
       ? body.embed_url.trim()
       : parsed.embedUrl;
 
+  const introAudioRaw = typeof body.intro_audio_url === 'string' ? body.intro_audio_url.trim() : '';
+  if (introAudioRaw && !isSafeUrl(introAudioRaw)) {
+    return { error: 'رابط المقدمة الصوتية غير صالح (يجب أن يبدأ بـ https:// أو http://).' } as const;
+  }
+
   const thumbnailUrl =
     typeof body.thumbnail_url === 'string' && isSafeUrl(body.thumbnail_url)
       ? normalizeImageUrl(body.thumbnail_url)
@@ -1131,6 +1337,7 @@ function sanitizeWorkPayload(body: Record<string, unknown>) {
       original_url: originalUrl,
       embed_url: embedUrl,
       media_mime: typeof body.media_mime === 'string' ? body.media_mime : parsed.mediaMime,
+      intro_audio_url: contentType === 'audio' ? introAudioRaw : '',
       thumbnail_url: thumbnailUrl,
       gallery_urls: JSON.stringify(galleryUrls),
       extra_media: JSON.stringify(extraMedia),
@@ -1214,10 +1421,10 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req, res) 
   const insertStmt = db.prepare(`
     INSERT INTO work_items (
       title, description, student_name, grade_level, class_section, publish_date,
-      content_type, source_method, original_url, embed_url, media_mime,
+      content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
       thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
       status, featured, embed_status, embed_note, sort_order, is_sample
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
   `);
 
   try {
@@ -1238,6 +1445,7 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req, res) 
         d.original_url,
         d.embed_url,
         d.media_mime,
+        d.intro_audio_url,
         d.thumbnail_url,
         d.gallery_urls,
         d.extra_media,
@@ -1282,10 +1490,10 @@ app.post('/api/admin/works', requirePermission('manage_works'), (req, res) => {
     .prepare(`
       INSERT INTO work_items (
         title, description, student_name, grade_level, class_section, publish_date,
-        content_type, source_method, original_url, embed_url, media_mime,
+        content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
         thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
         status, featured, embed_status, embed_note, sort_order, is_sample
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
     `)
     .run(
       d.title,
@@ -1299,6 +1507,7 @@ app.post('/api/admin/works', requirePermission('manage_works'), (req, res) => {
       d.original_url,
       d.embed_url,
       d.media_mime,
+      d.intro_audio_url,
       d.thumbnail_url,
       d.gallery_urls,
       d.extra_media,
@@ -1334,7 +1543,7 @@ app.put('/api/admin/works/:id', requirePermission('manage_works'), (req, res) =>
       UPDATE work_items SET
         title = ?, description = ?, student_name = ?, grade_level = ?, class_section = ?,
         publish_date = ?, content_type = ?, source_method = ?, original_url = ?,
-        embed_url = ?, media_mime = ?, thumbnail_url = ?, gallery_urls = ?, extra_media = ?,
+        embed_url = ?, media_mime = ?, intro_audio_url = ?, thumbnail_url = ?, gallery_urls = ?, extra_media = ?,
         category_id = ?, subcategory_id = ?, extra_category_ids = ?, keywords = ?, status = ?, featured = ?,
         embed_status = ?, embed_note = ?, sort_order = ?, updated_at = datetime('now')
       WHERE id = ?
@@ -1351,6 +1560,7 @@ app.put('/api/admin/works/:id', requirePermission('manage_works'), (req, res) =>
       d.original_url,
       d.embed_url,
       d.media_mime,
+      d.intro_audio_url,
       d.thumbnail_url,
       d.gallery_urls,
       d.extra_media,
@@ -1753,11 +1963,324 @@ app.put('/api/admin/settings', requirePermission('manage_settings'), (req, res) 
           trimmed = 'grid';
         }
       }
+      if (key === 'announcement_speed') {
+        if (!VALID_ANNOUNCEMENT_SPEEDS.includes(trimmed as (typeof VALID_ANNOUNCEMENT_SPEEDS)[number])) {
+          trimmed = 'normal';
+        }
+      }
+      if (key === 'home_section_limit') {
+        if (!VALID_HOME_SECTION_LIMITS.includes(trimmed as (typeof VALID_HOME_SECTION_LIMITS)[number])) {
+          trimmed = '4';
+        }
+      }
+      if (key === 'radio_jingle_frequency') {
+        if (!VALID_JINGLE_FREQUENCIES.includes(trimmed as (typeof VALID_JINGLE_FREQUENCIES)[number])) {
+          trimmed = '1';
+        }
+      }
+      if (key === 'honor_roll_style') {
+        if (!VALID_HONOR_ROLL_STYLES.includes(trimmed as (typeof VALID_HONOR_ROLL_STYLES)[number])) {
+          trimmed = 'podium';
+        }
+      }
+      if (key === 'honor_roll_placement') {
+        if (!VALID_HONOR_ROLL_PLACEMENTS.includes(trimmed as (typeof VALID_HONOR_ROLL_PLACEMENTS)[number])) {
+          trimmed = 'home_bottom';
+        }
+      }
+      if (key === 'events_style') {
+        if (!VALID_EVENTS_STYLES.includes(trimmed as (typeof VALID_EVENTS_STYLES)[number])) {
+          trimmed = 'banner';
+        }
+      }
+      if (key === 'events_placement') {
+        if (!VALID_EVENTS_PLACEMENTS.includes(trimmed as (typeof VALID_EVENTS_PLACEMENTS)[number])) {
+          trimmed = 'home_top';
+        }
+      }
+      if (key === 'radio_requests_placement') {
+        if (
+          !VALID_RADIO_REQUESTS_PLACEMENTS.includes(
+            trimmed as (typeof VALID_RADIO_REQUESTS_PLACEMENTS)[number]
+          )
+        ) {
+          trimmed = 'radio_bottom';
+        }
+      }
+      if (key === 'radio_requests_style') {
+        if (!VALID_RADIO_REQUESTS_STYLES.includes(trimmed as (typeof VALID_RADIO_REQUESTS_STYLES)[number])) {
+          trimmed = 'card';
+        }
+      }
+      if (key === 'radio_schedule_placement') {
+        if (
+          !VALID_RADIO_SCHEDULE_PLACEMENTS.includes(
+            trimmed as (typeof VALID_RADIO_SCHEDULE_PLACEMENTS)[number]
+          )
+        ) {
+          trimmed = 'below_player';
+        }
+      }
+      if (key === 'radio_schedule_style') {
+        if (!VALID_RADIO_SCHEDULE_STYLES.includes(trimmed as (typeof VALID_RADIO_SCHEDULE_STYLES)[number])) {
+          trimmed = 'grid';
+        }
+      }
+      if (key === 'events_calendar_json') {
+        trimmed = JSON.stringify(parseEventsCalendarJson(trimmed || '[]'));
+      }
+      if (key === 'radio_schedule_json') {
+        trimmed = JSON.stringify(parseRadioScheduleJson(trimmed || '[]'));
+      }
       upsert.run(key, trimmed);
     }
   }
 
   res.json({ settings: getSettings() });
+});
+
+// ---------- Admin Radio Requests (Dedications & Suggestions) ----------
+app.get('/api/admin/radio-requests', requireAdmin, (_req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT id, sender_name, sender_role, request_type, target_person, message, status, admin_note, created_at
+       FROM radio_requests ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, id DESC LIMIT 120`
+    )
+    .all() as unknown as RadioRequestItem[];
+  res.json({ items: rows });
+});
+
+app.patch('/api/admin/radio-requests/:id', requirePermission('manage_settings'), (req, res) => {
+  const id = Number(req.params.id);
+  const status = req.body?.status;
+  const adminNote = typeof req.body?.admin_note === 'string' ? req.body.admin_note.trim().slice(0, 200) : '';
+  if (!Number.isInteger(id) || id <= 0 || !['pending', 'approved', 'rejected'].includes(status)) {
+    res.status(400).json({ error: 'بيانات الحالة غير صالحة.' });
+    return;
+  }
+  const result = db
+    .prepare(`UPDATE radio_requests SET status = ?, admin_note = ? WHERE id = ?`)
+    .run(status, adminNote, id);
+  if (result.changes === 0) {
+    res.status(404).json({ error: 'الرسالة غير موجودة.' });
+    return;
+  }
+  const updated = db.prepare(`SELECT * FROM radio_requests WHERE id = ?`).get(id);
+  res.json({ item: updated });
+});
+
+app.delete('/api/admin/radio-requests/:id', requirePermission('manage_settings'), (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'معرف غير صالح.' });
+    return;
+  }
+  const result = db.prepare('DELETE FROM radio_requests WHERE id = ?').run(id);
+  if (result.changes === 0) {
+    res.status(404).json({ error: 'الرسالة غير موجودة.' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+// ---------- Admin Platform Backup Export & Restore ----------
+app.get('/api/admin/backup/export', requirePermission('manage_settings'), (_req, res) => {
+  const settings = getSettings();
+  const categories = db
+    .prepare('SELECT id, name, slug, parent_id, description, sort_order, created_at FROM categories ORDER BY id ASC')
+    .all();
+  const works = queryWorksWithJoins('', [], 'w.id ASC');
+  const radioRequests = db
+    .prepare('SELECT id, sender_name, sender_role, request_type, target_person, message, status, admin_note, created_at FROM radio_requests ORDER BY id ASC')
+    .all();
+
+  res.json({
+    format: 'alhassan-platform-backup-v1',
+    version: 1,
+    exported_at: new Date().toISOString(),
+    settings,
+    categories,
+    works,
+    radio_requests: radioRequests,
+  });
+});
+
+app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req, res) => {
+  const backup = req.body;
+  if (!backup || typeof backup !== 'object' || backup.format !== 'alhassan-platform-backup-v1') {
+    res.status(400).json({ error: 'ملف النسخة الاحتياطية غير صالح أو غير متوافق مع صيغة المنصة.' });
+    return;
+  }
+  const incomingSettings =
+    backup.settings && typeof backup.settings === 'object' ? (backup.settings as Record<string, unknown>) : {};
+  const incomingCats = Array.isArray(backup.categories) ? backup.categories : [];
+  const incomingWorks = Array.isArray(backup.works) ? backup.works : [];
+  const incomingRequests = Array.isArray(backup.radio_requests) ? backup.radio_requests : [];
+
+  try {
+    db.exec('BEGIN IMMEDIATE');
+
+    const upsertSetting = db.prepare(
+      'INSERT INTO platform_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+    );
+    for (const key of SETTING_KEYS) {
+      const val = incomingSettings[key];
+      if (typeof val === 'string') {
+        upsertSetting.run(key, val);
+      }
+    }
+
+    const catIdMap = new Map<number, number>();
+    if (incomingCats.length > 0) {
+      db.prepare('DELETE FROM work_items').run();
+      db.prepare('DELETE FROM categories').run();
+
+      const roots = incomingCats.filter((c: Record<string, unknown>) => !c?.parent_id);
+      const children = incomingCats.filter((c: Record<string, unknown>) => Boolean(c?.parent_id));
+      const insertCat = db.prepare(
+        'INSERT INTO categories (name, slug, parent_id, description, sort_order) VALUES (?, ?, ?, ?, ?)'
+      );
+
+      for (const rawCat of roots) {
+        const c = rawCat as Record<string, unknown>;
+        const oldId = Number(c.id);
+        const name = typeof c.name === 'string' && c.name.trim() ? c.name.trim() : 'تصنيف';
+        const slug =
+          typeof c.slug === 'string' && c.slug.trim()
+            ? c.slug.trim()
+            : `cat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const desc = typeof c.description === 'string' ? c.description : '';
+        const sortOrder = Number(c.sort_order) || 0;
+        const r = insertCat.run(name, slug, null, desc, sortOrder);
+        if (Number.isInteger(oldId) && oldId > 0) catIdMap.set(oldId, Number(r.lastInsertRowid));
+      }
+
+      for (const rawCat of children) {
+        const c = rawCat as Record<string, unknown>;
+        const oldId = Number(c.id);
+        const mappedParent = catIdMap.get(Number(c.parent_id)) ?? null;
+        const name = typeof c.name === 'string' && c.name.trim() ? c.name.trim() : 'تصنيف فرعي';
+        const slug =
+          typeof c.slug === 'string' && c.slug.trim()
+            ? c.slug.trim()
+            : `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const desc = typeof c.description === 'string' ? c.description : '';
+        const sortOrder = Number(c.sort_order) || 0;
+        const r = insertCat.run(name, slug, mappedParent, desc, sortOrder);
+        if (Number.isInteger(oldId) && oldId > 0) catIdMap.set(oldId, Number(r.lastInsertRowid));
+      }
+    }
+
+    const fallbackCatRow = db.prepare('SELECT id FROM categories ORDER BY id ASC LIMIT 1').get() as
+      | { id: number }
+      | undefined;
+    const fallbackCatId = Number(fallbackCatRow?.id || 1);
+
+    if (incomingWorks.length > 0 && fallbackCatId > 0) {
+      db.prepare('DELETE FROM work_items').run();
+      const insertWork = db.prepare(`
+        INSERT INTO work_items (
+          title, description, student_name, grade_level, class_section, publish_date,
+          content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
+          thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids,
+          keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, is_sample
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const rawWork of incomingWorks) {
+        const w = rawWork as Record<string, unknown>;
+        const mappedCatId = catIdMap.get(Number(w.category_id)) || Number(w.category_id) || fallbackCatId;
+        const mappedSubId =
+          w.subcategory_id !== null && w.subcategory_id !== undefined
+            ? catIdMap.get(Number(w.subcategory_id)) || null
+            : null;
+        const extraCatIds = Array.isArray(w.extra_category_ids)
+          ? w.extra_category_ids.map((n) => catIdMap.get(Number(n)) || Number(n)).filter((n) => Number.isInteger(n) && n > 0)
+          : [];
+        const sanitized = sanitizeWorkPayload({
+          ...w,
+          category_id: mappedCatId,
+          subcategory_id: mappedSubId,
+          extra_category_ids: extraCatIds,
+        });
+        if ('error' in sanitized) continue;
+        const d = sanitized.data;
+        insertWork.run(
+          d.title,
+          d.description,
+          d.student_name,
+          d.grade_level,
+          d.class_section,
+          d.publish_date,
+          d.content_type,
+          d.source_method,
+          d.original_url,
+          d.embed_url,
+          d.media_mime,
+          d.intro_audio_url,
+          d.thumbnail_url,
+          d.gallery_urls,
+          d.extra_media,
+          d.category_id,
+          d.subcategory_id,
+          d.extra_category_ids,
+          d.keywords,
+          d.status,
+          d.featured,
+          d.embed_status,
+          d.embed_note,
+          Math.max(0, Number(w.views_count) || 0),
+          Math.max(0, Number(w.likes_count) || 0),
+          d.sort_order,
+          w.is_sample ? 1 : 0
+        );
+      }
+    }
+
+    if (incomingRequests.length > 0) {
+      db.prepare('DELETE FROM radio_requests').run();
+      const insertReq = db.prepare(
+        `INSERT INTO radio_requests (sender_name, sender_role, request_type, target_person, message, status, admin_note)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const rawReq of incomingRequests) {
+        const rr = rawReq as Record<string, unknown>;
+        const sName = typeof rr.sender_name === 'string' ? rr.sender_name.trim().slice(0, 80) : '';
+        const msg = typeof rr.message === 'string' ? rr.message.trim().slice(0, 400) : '';
+        if (!sName || !msg) continue;
+        const status = ['pending', 'approved', 'rejected'].includes(String(rr.status))
+          ? String(rr.status)
+          : 'pending';
+        insertReq.run(
+          sName,
+          typeof rr.sender_role === 'string' ? rr.sender_role.trim().slice(0, 60) : '',
+          rr.request_type === 'suggestion' ? 'suggestion' : 'dedication',
+          typeof rr.target_person === 'string' ? rr.target_person.trim().slice(0, 80) : '',
+          msg,
+          status,
+          typeof rr.admin_note === 'string' ? rr.admin_note.trim().slice(0, 200) : ''
+        );
+      }
+    }
+
+    db.exec('COMMIT');
+    res.json({
+      ok: true,
+      restored_categories: incomingCats.length,
+      restored_works: incomingWorks.length,
+      restored_requests: incomingRequests.length,
+      settings: getSettings(),
+    });
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore
+    }
+    res.status(500).json({
+      error: 'حدث خطأ أثناء استعادة النسخة الاحتياطية.',
+      details: err instanceof Error ? err.message : undefined,
+    });
+  }
 });
 
 // ---------- Vite / Production Static Setup ----------

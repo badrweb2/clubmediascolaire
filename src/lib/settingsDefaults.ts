@@ -1,8 +1,19 @@
 import type {
+  AnnouncementSpeed,
   CustomNavItem,
+  EventsPlacement,
+  EventsStyle,
   FaqItem,
   GalleryLayoutMode,
+  HonorRollPlacement,
+  HonorRollStyle,
+  PlatformEventItem,
   PlatformSettings,
+  RadioRequestsPlacement,
+  RadioRequestsStyle,
+  RadioScheduleItem,
+  RadioSchedulePlacement,
+  RadioScheduleStyle,
   RadioThemeId,
   SocialIconKey,
   SocialLinkItem,
@@ -194,6 +205,108 @@ export const GALLERY_LAYOUT_OPTIONS: Array<{
   },
 ];
 
+export const VALID_ANNOUNCEMENT_SPEEDS: AnnouncementSpeed[] = ['slow', 'normal', 'fast'];
+export const VALID_HOME_SECTION_LIMITS = ['3', '4', '6', '8'] as const;
+export const VALID_JINGLE_FREQUENCIES = ['1', '2', '3'] as const;
+export const VALID_HONOR_ROLL_STYLES: HonorRollStyle[] = ['cards', 'podium', 'table'];
+export const VALID_HONOR_ROLL_PLACEMENTS: HonorRollPlacement[] = ['both', 'home_top', 'home_bottom', 'page_only'];
+export const VALID_EVENTS_STYLES: EventsStyle[] = ['banner', 'cards', 'timeline'];
+export const VALID_EVENTS_PLACEMENTS: EventsPlacement[] = ['both', 'home_top', 'home_bottom', 'page_only'];
+export const VALID_RADIO_REQUESTS_PLACEMENTS: RadioRequestsPlacement[] = [
+  'radio_bottom',
+  'radio_side',
+  'floating_btn',
+  'both',
+];
+export const VALID_RADIO_REQUESTS_STYLES: RadioRequestsStyle[] = ['card', 'compact', 'glass'];
+export const VALID_RADIO_SCHEDULE_PLACEMENTS: RadioSchedulePlacement[] = [
+  'below_player',
+  'side_panel',
+  'collapsible',
+];
+export const VALID_RADIO_SCHEDULE_STYLES: RadioScheduleStyle[] = ['grid', 'list', 'compact'];
+
+export const DEFAULT_EVENTS_CALENDAR: PlatformEventItem[] = [
+  {
+    id: 'evt-reading',
+    title: 'مسابقة تحدي القراءة والخطابة',
+    date_iso: '2027-01-20T09:30',
+    category: 'ثقافة وقراءة',
+    location: 'المكتبة المدرسية — مدرسة الحسن الداخل',
+    description: 'تصفيات القراءة المعبرة والإلقاء الشعري بمشاركة تلاميذ جميع المستويات.',
+    link_url: '',
+    enabled: true,
+  },
+  {
+    id: 'evt-science',
+    title: 'اليوم العلمي للابتكار والروبوتيك',
+    date_iso: '2027-02-18T10:00',
+    category: 'علوم وابتكار',
+    location: 'قاعة الأنشطة العلمية',
+    description: 'عرض المشاريع العلمية والنماذج البيئية وتجارب النادي الرقمي أمام الأسر.',
+    link_url: '',
+    enabled: true,
+  },
+  {
+    id: 'evt-opendoor',
+    title: 'الأبواب المفتوحة ومعرض الإبداع الطلابي',
+    date_iso: '2027-04-10T09:00',
+    category: 'نشاط عام',
+    location: 'فضاء المؤسسة الرئيسي',
+    description: 'يوم احتفائي لعرض اللوحات الفنية والبث المباشر لإذاعة براعم الجنوب.',
+    link_url: '',
+    enabled: true,
+  },
+];
+
+export const DEFAULT_RADIO_SCHEDULE: RadioScheduleItem[] = [
+  {
+    id: 'sch-mon',
+    day: 'الإثنين',
+    time_slot: '08:15 - 08:30',
+    program_name: 'إشراقة الصباح والنشيد التربوي',
+    host_name: 'فريق الإذاعة الصباحية',
+    description: 'افتتاحية الأسبوع، حكمة اليوم، وأخبار الأنشطة المدرسية.',
+    enabled: true,
+  },
+  {
+    id: 'sch-tue',
+    day: 'الثلاثاء',
+    time_slot: '12:30 - 13:00',
+    program_name: 'بودكاست واحة العلوم',
+    host_name: 'نادي العلوم والابتكار',
+    description: 'حلقات مبسطة في الفضاء والبيئة والتجارب العلمية المسلية.',
+    enabled: true,
+  },
+  {
+    id: 'sch-wed',
+    day: 'الأربعاء',
+    time_slot: '10:15 - 10:30',
+    program_name: 'ركن القراءة والإلقاء',
+    host_name: 'براعم المطالعة',
+    description: 'قراءات قصصية، تلخيص كتب، وإبداعات شعرية للتلاميذ.',
+    enabled: true,
+  },
+  {
+    id: 'sch-thu',
+    day: 'الخميس',
+    time_slot: '16:00 - 16:30',
+    program_name: 'مجلة النادي الإعلامي Club Media',
+    host_name: 'أعضاء النادي الإعلامي',
+    description: 'تغطيات ميدانية ولقاءات مع التلاميذ المبدعين والمؤطرين.',
+    enabled: true,
+  },
+  {
+    id: 'sch-fri',
+    day: 'الجمعة',
+    time_slot: '10:00 - 10:30',
+    program_name: 'تهاني وإهداءات الأسرة المدرسية',
+    host_name: 'استوديو براعم الجنوب',
+    description: 'قراءة التحيات والتشجيعات المعتمدة من التلاميذ والأسر.',
+    enabled: true,
+  },
+];
+
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   school_name: 'مدرسة الحسن الداخل',
   platform_title: 'المنصة التعليمية لمدرسة الحسن الداخل',
@@ -243,6 +356,9 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   project_corner_title: 'ركن المشاريع والبحوث والمجلة الرقمية',
   show_view_counts: '1',
   show_share_button: '1',
+  home_section_limit: '4',
+  privacy_show_student_name: '1',
+  privacy_show_grade_section: '1',
   about_button_label: 'حول المنصة',
   about_title: 'حول المنصة التعليمية لمدرسة الحسن الداخل',
   about_definition:
@@ -278,6 +394,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   announcement_enabled: '0',
   announcement_text: '',
   announcement_bg_color: '',
+  announcement_speed: 'normal',
   default_catalog_sort: 'custom',
   font_size_scale: 'normal',
   cards_per_row: '3',
@@ -288,6 +405,20 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   hero_extra_covers_json: '[]',
   ui_sound_preset: 'classic',
   social_links_json: JSON.stringify(DEFAULT_SOCIAL_LINKS),
+  honor_roll_enabled: '1',
+  honor_roll_clickable_names: '1',
+  honor_roll_show_in_nav: '1',
+  honor_roll_title: 'لوحة الشرف — أنشط التلاميذ المبدعين',
+  honor_roll_placement: 'home_bottom',
+  honor_roll_style: 'podium',
+  honor_roll_limit: '6',
+  honor_roll_show_stats: '1',
+  events_enabled: '1',
+  events_show_in_nav: '1',
+  events_title: 'تقويم الأنشطة والفعاليات القادمة',
+  events_placement: 'home_top',
+  events_style: 'banner',
+  events_calendar_json: JSON.stringify(DEFAULT_EVENTS_CALENDAR),
   radio_enabled: '1',
   radio_station_name: 'إذاعة براعم الجنوب',
   radio_station_subtitle: 'الإذاعة التربوية المستمرة — مدرسة الحسن الداخل',
@@ -298,6 +429,9 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   radio_live_stream_url: '',
   radio_live_active: '0',
   radio_jingle_url: '',
+  radio_jingle_frequency: '1',
+  radio_badge_visible: '1',
+  radio_badge_text: '98.4 FM • ON AIR',
   radio_gdrive_audio_url: '',
   radio_pinned_below_announcement: '0',
   radio_logo_url: '',
@@ -306,6 +440,18 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   radio_show_visualizer: '1',
   radio_include_video_as_audio: '1',
   radio_default_collapsed: '0',
+  radio_requests_enabled: '1',
+  radio_requests_title: 'صندوق الإهداءات والاقتراحات الإذاعية',
+  radio_requests_placement: 'radio_bottom',
+  radio_requests_style: 'card',
+  radio_requests_show_approved: '1',
+  radio_schedule_enabled: '1',
+  radio_schedule_title: 'جدول البرامج الإذاعية الأسبوعي',
+  radio_schedule_placement: 'below_player',
+  radio_schedule_style: 'grid',
+  radio_schedule_json: JSON.stringify(DEFAULT_RADIO_SCHEDULE),
+  radio_sleep_timer_enabled: '1',
+  radio_speed_control_enabled: '1',
   gallery_layout_mode: 'grid',
   gallery_click_zoom: '1',
   gallery_show_captions: '1',
@@ -360,6 +506,10 @@ const EXPLICIT_EMPTY_ALLOWED_PREFIXES = [
   'social_',
   'radio_',
   'gallery_',
+  'honor_roll_',
+  'events_',
+  'privacy_',
+  'home_section_',
 ];
 
 export function mergePlatformSettings(rawMap: Record<string, string | undefined>): PlatformSettings {
@@ -518,4 +668,93 @@ export function parseRadioCategoryIdsJson(raw: string | undefined): number[] {
 
 export function isSettingEnabled(val: string | undefined): boolean {
   return val !== '0' && val !== 'false';
+}
+
+export function parseAnnouncementMessages(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/\r?\n|\s*\|\s*/g)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+export function resolveAnnouncementDurationSec(
+  text: string | undefined,
+  speed: string | undefined
+): number {
+  const len = Math.max(40, (text || '').trim().length);
+  const baseSec = Math.min(72, Math.max(18, Math.round(len * 0.28)));
+  if (speed === 'slow') return Math.round(baseSec * 1.55);
+  if (speed === 'fast') return Math.max(10, Math.round(baseSec * 0.58));
+  return baseSec;
+}
+
+export function parseEventsCalendarJson(raw: string | undefined): PlatformEventItem[] {
+  if (raw === undefined || raw === null || raw === '') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as { title?: unknown }).title === 'string' &&
+          String((item as { title?: unknown }).title).trim().length > 0 &&
+          typeof (item as { date_iso?: unknown }).date_iso === 'string' &&
+          String((item as { date_iso?: unknown }).date_iso).trim().length > 0
+      )
+      .map((item, idx) => {
+        const linkRaw = typeof item.link_url === 'string' ? item.link_url.trim() : '';
+        return {
+          id: typeof item.id === 'string' && item.id ? item.id : `evt-${idx + 1}`,
+          title: String(item.title).trim().slice(0, 120),
+          date_iso: String(item.date_iso).trim().slice(0, 40),
+          category:
+            typeof item.category === 'string' && item.category.trim()
+              ? item.category.trim().slice(0, 50)
+              : 'فعالية مدرسية',
+          location:
+            typeof item.location === 'string' ? item.location.trim().slice(0, 100) : '',
+          description:
+            typeof item.description === 'string' ? item.description.trim().slice(0, 260) : '',
+          link_url: linkRaw && isSafeUrl(linkRaw) ? linkRaw : '',
+          enabled: item.enabled !== false,
+        };
+      });
+  } catch {
+    return [];
+  }
+}
+
+export function parseRadioScheduleJson(raw: string | undefined): RadioScheduleItem[] {
+  if (raw === undefined || raw === null || raw === '') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as { program_name?: unknown }).program_name === 'string' &&
+          String((item as { program_name?: unknown }).program_name).trim().length > 0
+      )
+      .map((item, idx) => ({
+        id: typeof item.id === 'string' && item.id ? item.id : `sch-${idx + 1}`,
+        day: typeof item.day === 'string' && item.day.trim() ? item.day.trim().slice(0, 30) : 'الإثنين',
+        time_slot:
+          typeof item.time_slot === 'string' && item.time_slot.trim()
+            ? item.time_slot.trim().slice(0, 40)
+            : '08:15 - 08:30',
+        program_name: String(item.program_name).trim().slice(0, 100),
+        host_name:
+          typeof item.host_name === 'string' ? item.host_name.trim().slice(0, 80) : '',
+        description:
+          typeof item.description === 'string' ? item.description.trim().slice(0, 220) : '',
+        enabled: item.enabled !== false,
+      }));
+  } catch {
+    return [];
+  }
 }

@@ -10,6 +10,8 @@ import { CatalogPage } from './pages/public/CatalogPage.tsx';
 import { WorkDetailPage } from './pages/public/WorkDetailPage.tsx';
 import { AboutPage } from './pages/public/AboutPage.tsx';
 import { RadioStationPage } from './pages/public/RadioStationPage.tsx';
+import { StudentProfilePage } from './pages/public/StudentProfilePage.tsx';
+import { EventsPage } from './pages/public/EventsPage.tsx';
 import { AdminLoginPage } from './pages/admin/AdminLoginPage.tsx';
 import { AdminLayout } from './pages/admin/AdminLayout.tsx';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage.tsx';
@@ -174,6 +176,12 @@ function RouterView() {
     routeBgRaw = settings.bg_pages || settings.bg_site;
   } else if (pathname === '/gallery') {
     publicContent = <CatalogPage mode="gallery" />;
+    routeBgRaw = settings.bg_pages || settings.bg_site;
+  } else if (pathname === '/students' || pathname === '/student') {
+    publicContent = <StudentProfilePage />;
+    routeBgRaw = settings.bg_pages || settings.bg_site;
+  } else if (pathname === '/events') {
+    publicContent = <EventsPage />;
     routeBgRaw = settings.bg_pages || settings.bg_site;
   } else if (pathname === '/about') {
     publicContent = <AboutPage />;

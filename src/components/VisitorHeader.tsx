@@ -67,7 +67,34 @@ export function VisitorHeader() {
       }
     }
 
-    return [...builtIn, ...customResolved];
+    const autoLinks: ResolvedNavLink[] = [];
+    if (
+      settings.honor_roll_enabled !== '0' &&
+      settings.honor_roll_show_in_nav === '1' &&
+      settings.privacy_show_student_name !== '0' &&
+      !hiddenSet.has('nav_students')
+    ) {
+      autoLinks.push({
+        key: 'nav_students',
+        label: (settings.honor_roll_title || '').trim() || 'لوحة الشرف',
+        path: '/students',
+        external: false,
+      });
+    }
+    if (
+      settings.events_enabled === '1' &&
+      settings.events_show_in_nav === '1' &&
+      !hiddenSet.has('nav_events')
+    ) {
+      autoLinks.push({
+        key: 'nav_events',
+        label: (settings.events_title || '').trim() || 'تقويم الأنشطة',
+        path: '/events',
+        external: false,
+      });
+    }
+
+    return [...builtIn, ...autoLinks, ...customResolved];
   }, [settings]);
 
   const handleNav = (path: string, external = false) => {

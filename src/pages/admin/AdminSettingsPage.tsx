@@ -2,11 +2,16 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Award,
+  Calendar,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
+  Download,
   Edit3,
   ExternalLink,
+  EyeOff,
   Image as ImageIcon,
   Images,
   Info,
@@ -14,6 +19,7 @@ import {
   LayoutTemplate,
   Link2,
   Megaphone,
+  MessageSquareHeart,
   Palette,
   Plus,
   Radio,
@@ -24,6 +30,7 @@ import {
   Sliders,
   Sparkles,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   Volume2,
@@ -40,7 +47,9 @@ import {
   ADMIN_PERMISSION_LABELS,
   ALL_ADMIN_PERMISSIONS,
   BUILTIN_NAV_ITEMS,
+  DEFAULT_EVENTS_CALENDAR,
   DEFAULT_PLATFORM_SETTINGS,
+  DEFAULT_RADIO_SCHEDULE,
   DEFAULT_SOCIAL_LINKS,
   GALLERY_LAYOUT_OPTIONS,
   RADIO_THEME_OPTIONS,
@@ -48,13 +57,17 @@ import {
   UI_SOUND_PRESET_OPTIONS,
   isSafeSocialUrl,
   isSettingEnabled,
+  parseAnnouncementMessages,
   parseCustomNavItems,
+  parseEventsCalendarJson,
   parseFaqJson,
   parseHeroExtraButtonsJson,
   parseHeroExtraCoversJson,
   parseHiddenNavKeys,
   parseRadioCategoryIdsJson,
+  parseRadioScheduleJson,
   parseSocialLinksJson,
+  resolveAnnouncementDurationSec,
 } from '../../lib/settingsDefaults.ts';
 import {
   BACKGROUND_BANK,
@@ -76,7 +89,10 @@ import type {
   AdminUserSummary,
   CustomNavItem,
   FaqItem,
+  PlatformEventItem,
   PlatformSettings,
+  RadioRequestItem,
+  RadioScheduleItem,
   SocialIconKey,
   SocialLinkItem,
   UiSoundPreset,
@@ -116,6 +132,8 @@ const INTERNAL_ROUTE_OPTIONS = [
   { value: '/competitions', label: 'قسم المسابقات' },
   { value: '/designs', label: 'قسم التصاميم والإبداعات' },
   { value: '/works', label: 'المعرض الكامل' },
+  { value: '/students', label: 'ركن التلميذ المبدع ولوحة الشرف' },
+  { value: '/events', label: 'تقويم الأنشطة والعد التنازلي' },
   { value: '/radio-bara3im-aljanoub', label: 'إذاعة براعم الجنوب (صفحة مستقلة)' },
   { value: '/about', label: 'حول المنصة' },
 ];
@@ -190,6 +208,15 @@ export function AdminSettingsPage() {
   const [newHeroExtraUrl, setNewHeroExtraUrl] = useState('');
   const [socialLinks, setSocialLinks] = useState<SocialLinkItem[]>(DEFAULT_SOCIAL_LINKS);
   const [radioCategoryIds, setRadioCategoryIds] = useState<number[]>([]);
+  const [eventsList, setEventsList] = useState<PlatformEventItem[]>(DEFAULT_EVENTS_CALENDAR);
+  const [scheduleList, setScheduleList] = useState<RadioScheduleItem[]>(DEFAULT_RADIO_SCHEDULE);
+  const [radioRequestsList, setRadioRequestsList] = useState<RadioRequestItem[]>([]);
+  const [radioRequestsLoading, setRadioRequestsLoading] = useState(false);
+  const [radioRequestsFilter, setRadioRequestsFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [radioRequestActionId, setRadioRequestActionId] = useState<number | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupImportFile, setBackupImportFile] = useState<File | null>(null);
+  const [backupFeedback, setBackupFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [copiedRadioKey, setCopiedRadioKey] = useState<string | null>(null);
   const [newSocialLabel, setNewSocialLabel] = useState('');
   const [newSocialUrl, setNewSocialUrl] = useState('');
@@ -263,9 +290,20 @@ export function AdminSettingsPage() {
         setHeroExtraButtons(parseHeroExtraButtonsJson(res.settings.hero_extra_buttons_json));
         setSocialLinks(parseSocialLinksJson(res.settings.social_links_json));
         setRadioCategoryIds(parseRadioCategoryIdsJson(res.settings.radio_category_ids_json));
+        setEventsList(parseEventsCalendarJson(res.settings.events_calendar_json));
+        setScheduleList(parseRadioScheduleJson(res.settings.radio_schedule_json));
       })
       .catch(() => {})
       .finally(() => setLoading(false));
+  }, [apiFetch, canManageSettings]);
+
+  const loadRadioRequests = useCallback(() => {
+    if (!canManageSettings) return;
+    setRadioRequestsLoading(true);
+    apiFetch<{ items: RadioRequestItem[] }>('/api/admin/radio-requests')
+      .then((res) => setRadioRequestsList(res.items || []))
+      .catch(() => {})
+      .finally(() => setRadioRequestsLoading(false));
   }, [apiFetch, canManageSettings]);
 
   const loadUsers = useCallback(() => {
@@ -279,7 +317,8 @@ export function AdminSettingsPage() {
 
   useEffect(() => {
     loadSettings();
-  }, [loadSettings]);
+    loadRadioRequests();
+  }, [loadSettings, loadRadioRequests]);
 
   useEffect(() => {
     loadUsers();
@@ -328,6 +367,31 @@ export function AdminSettingsPage() {
         return;
       }
 
+      const cleanedEvents = eventsList
+        .map((evt, idx) => ({
+          id: evt.id || `evt-${idx + 1}`,
+          title: evt.title.trim(),
+          date_iso: evt.date_iso.trim(),
+          category: evt.category.trim() || 'نشاط مدرسي',
+          location: evt.location.trim(),
+          description: evt.description.trim(),
+          link_url: (evt.link_url || '').trim(),
+          enabled: evt.enabled !== false,
+        }))
+        .filter((evt) => evt.title);
+
+      const cleanedSchedule = scheduleList
+        .map((slot, idx) => ({
+          id: slot.id || `sch-${idx + 1}`,
+          day: slot.day.trim() || 'الإثنين',
+          time_slot: slot.time_slot.trim() || '10:00 - 10:30',
+          program_name: slot.program_name.trim(),
+          host_name: slot.host_name.trim(),
+          description: slot.description.trim(),
+          enabled: slot.enabled !== false,
+        }))
+        .filter((slot) => slot.program_name);
+
       const normalizedForm: PlatformSettings = {
         ...merged,
         hero_cover_url: normalizeImageUrl(merged.hero_cover_url),
@@ -346,6 +410,8 @@ export function AdminSettingsPage() {
         ui_sound_preset: merged.ui_sound_preset || 'classic',
         social_links_json: JSON.stringify(cleanedSocialLinks),
         radio_category_ids_json: JSON.stringify(radioCategoryIds),
+        events_calendar_json: JSON.stringify(cleanedEvents),
+        radio_schedule_json: JSON.stringify(cleanedSchedule),
       };
 
       const res = await apiFetch<{ settings: PlatformSettings }>('/api/admin/settings', {
@@ -360,6 +426,8 @@ export function AdminSettingsPage() {
       setHeroExtraButtons(parseHeroExtraButtonsJson(res.settings.hero_extra_buttons_json));
       setSocialLinks(parseSocialLinksJson(res.settings.social_links_json));
       setRadioCategoryIds(parseRadioCategoryIdsJson(res.settings.radio_category_ids_json));
+      setEventsList(parseEventsCalendarJson(res.settings.events_calendar_json));
+      setScheduleList(parseRadioScheduleJson(res.settings.radio_schedule_json));
       setUiSoundPreset(res.settings.ui_sound_preset);
       await refreshPublicBootstrap();
       setFeedback({
@@ -725,6 +793,112 @@ export function AdminSettingsPage() {
       setTimeout(() => setCopiedRadioKey((p) => (p === key ? null : p)), 2000);
     } catch {
       setCopiedRadioKey(null);
+    }
+  };
+
+  const handleUpdateRadioRequestStatus = async (
+    requestId: number,
+    status: 'approved' | 'rejected' | 'pending'
+  ) => {
+    setRadioRequestActionId(requestId);
+    try {
+      const res = await apiFetch<{ item: RadioRequestItem }>(
+        `/api/admin/radio-requests/${requestId}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ status }),
+        }
+      );
+      setRadioRequestsList((prev) =>
+        prev.map((r) => (r.id === requestId ? res.item : r))
+      );
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر تحديث حالة الرسالة.',
+      });
+    } finally {
+      setRadioRequestActionId(null);
+    }
+  };
+
+  const handleDeleteRadioRequest = async (requestId: number) => {
+    setRadioRequestActionId(requestId);
+    try {
+      await apiFetch(`/api/admin/radio-requests/${requestId}`, { method: 'DELETE' });
+      setRadioRequestsList((prev) => prev.filter((r) => r.id !== requestId));
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر حذف الرسالة.',
+      });
+    } finally {
+      setRadioRequestActionId(null);
+    }
+  };
+
+  const handleExportBackup = async () => {
+    setBackupFeedback(null);
+    setBackupBusy(true);
+    try {
+      const bundle = await apiFetch<Record<string, unknown>>('/api/admin/backup/export');
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `hassan-platform-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setBackupFeedback({
+        type: 'success',
+        text: 'تم تنزيل ملف النسخة الاحتياطية الكاملة بنجاح.',
+      });
+    } catch (err) {
+      setBackupFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر تصدير النسخة الاحتياطية.',
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleRestoreBackup = async () => {
+    if (!backupImportFile) {
+      setBackupFeedback({ type: 'error', text: 'يرجى اختيار ملف النسخة الاحتياطية (.json) أولاً.' });
+      return;
+    }
+    setBackupFeedback(null);
+    setBackupBusy(true);
+    try {
+      const text = await backupImportFile.text();
+      const parsed = JSON.parse(text) as unknown;
+      const res = await apiFetch<{
+        ok: boolean;
+        restored: { settings: number; categories: number; works: number; radio_requests: number };
+      }>('/api/admin/backup/restore', {
+        method: 'POST',
+        body: JSON.stringify({ bundle: parsed }),
+      });
+      setBackupImportFile(null);
+      loadSettings();
+      loadRadioRequests();
+      await refreshPublicBootstrap();
+      setBackupFeedback({
+        type: 'success',
+        text: `تم استرجاع النسخة الاحتياطية بنجاح (${res.restored.works} إنتاج، ${res.restored.categories} تصنيف، ${res.restored.settings} إعداد).`,
+      });
+    } catch (err) {
+      setBackupFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر قراءة أو استرجاع ملف النسخة الاحتياطية.',
+      });
+    } finally {
+      setBackupBusy(false);
     }
   };
 
@@ -2247,7 +2421,7 @@ export function AdminSettingsPage() {
                     ))}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-slate-100">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-3 border-t border-slate-100">
                     <label className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 cursor-pointer text-sm text-slate-800">
                       <input
                         type="checkbox"
@@ -2274,6 +2448,62 @@ export function AdminSettingsPage() {
                         className="w-4 h-4 accent-[#1E40AF] rounded"
                       />
                       <span>إظهار زر مشاركة رابط الإنتاج</span>
+                    </label>
+                  </div>
+
+                  {/* Section Cards Count & Privacy Controls */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-slate-100">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        عدد الأعمال في كل ركن بالصفحة الرئيسية
+                      </label>
+                      <select
+                        value={form.home_section_limit || '4'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, home_section_limit: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="3">3 أعمال في كل قسم</option>
+                        <option value="4">4 أعمال في كل قسم (الافتراضي)</option>
+                        <option value="6">6 أعمال في كل قسم</option>
+                        <option value="8">8 أعمال في كل قسم</option>
+                      </select>
+                    </div>
+
+                    <label className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/50 cursor-pointer text-xs sm:text-sm text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.privacy_show_student_name !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            privacy_show_student_name:
+                              f.privacy_show_student_name === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF] rounded shrink-0"
+                      />
+                      <span className="inline-flex items-center gap-1.5">
+                        <EyeOff className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        <span>إظهار الاسم الكامل للتلميذ في البطاقات</span>
+                      </span>
+                    </label>
+
+                    <label className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/50 cursor-pointer text-xs sm:text-sm text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.privacy_show_grade_section !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            privacy_show_grade_section:
+                              f.privacy_show_grade_section === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF] rounded shrink-0"
+                      />
+                      <span>إظهار المستوى الدراسي والقسم للزوار</span>
                     </label>
                   </div>
                 </section>
@@ -2503,42 +2733,61 @@ export function AdminSettingsPage() {
                         </span>
                       </label>
 
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-slate-600">لون الشريط:</span>
-                        <input
-                          type="color"
-                          value={
-                            /^#[0-9a-fA-F]{6}$/.test(form.announcement_bg_color)
-                              ? form.announcement_bg_color
-                              : /^#[0-9a-fA-F]{6}$/.test(form.primary_color)
-                                ? form.primary_color
-                                : '#1E40AF'
-                          }
-                          onChange={(e) =>
-                            setForm((f) => ({ ...f, announcement_bg_color: e.target.value }))
-                          }
-                          className="w-8 h-8 rounded border border-slate-300 bg-white cursor-pointer p-0.5"
-                        />
-                        {form.announcement_bg_color && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setForm((f) => ({ ...f, announcement_bg_color: '' }))
+                      <div className="flex flex-wrap items-center gap-3">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs text-slate-600">سرعة الشريط:</span>
+                          <select
+                            value={form.announcement_speed || 'normal'}
+                            onChange={(e) =>
+                              setForm((f) => ({ ...f, announcement_speed: e.target.value }))
                             }
-                            className="text-[11px] text-slate-600 hover:underline cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-800"
                           >
-                            لون الثيم
-                          </button>
-                        )}
+                            <option value="slow">بطيء (قراءة مريحة)</option>
+                            <option value="normal">عادي متوازن</option>
+                            <option value="fast">سريع</option>
+                          </select>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-slate-600">لون الشريط:</span>
+                          <input
+                            type="color"
+                            value={
+                              /^#[0-9a-fA-F]{6}$/.test(form.announcement_bg_color)
+                                ? form.announcement_bg_color
+                                : /^#[0-9a-fA-F]{6}$/.test(form.primary_color)
+                                  ? form.primary_color
+                                  : '#1E40AF'
+                            }
+                            onChange={(e) =>
+                              setForm((f) => ({ ...f, announcement_bg_color: e.target.value }))
+                            }
+                            className="w-8 h-8 rounded border border-slate-300 bg-white cursor-pointer p-0.5"
+                          />
+                          {form.announcement_bg_color && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setForm((f) => ({ ...f, announcement_bg_color: '' }))
+                              }
+                              className="text-[11px] text-slate-600 hover:underline cursor-pointer"
+                            >
+                              لون الثيم
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
 
                     <p className="text-[11px] text-slate-500">
-                      يتحرك الشريط تلقائياً من اليسار إلى اليمين عند الكتابة بالعربية، ومن اليمين إلى اليسار عند الكتابة بالفرنسية، ويظهر فقط في الصفحة الرئيسية أسفل الصورة الرئيسية.
+                      لتقسيم الإعلان إلى عدة رسائل متتابعة، افصل بين كل رسالة وأخرى بسطر جديد أو بالرمز{' '}
+                      <code className="px-1 py-0.5 rounded bg-slate-200/80 text-slate-800">|</code>{' '}
+                      وسيفصل الشريط بينها بعلامة أنيقة تلقائياً.
                     </p>
 
-                    <input
-                      type="text"
+                    <textarea
+                      rows={3}
                       value={form.announcement_text}
                       onChange={(e) => {
                         const nextText = e.target.value;
@@ -2551,14 +2800,19 @@ export function AdminSettingsPage() {
                               : f.announcement_enabled,
                         }));
                       }}
-                      placeholder="مثال: باب المشاركة في المسابقة الثقافية مفتوح إلى غاية نهاية الشهر..."
-                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm"
+                      placeholder={'الرسالة الأولى...\nأو افصل بين الرسائل بسطر جديد أو علامة |'}
+                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm leading-relaxed"
                     />
 
                     {form.announcement_text.trim() && (
                       <div className="space-y-1">
                         <div className="text-[11px] text-slate-500">
-                          معاينة حية للشريط الإخباري ({isSettingEnabled(form.announcement_enabled) ? 'مفعّل للظهور أسفل الصورة الرئيسية' : 'مخفي حالياً — فعّل الخيار أعلاه لإظهاره'}):
+                          معاينة حية للشريط الإخباري (
+                          {parseAnnouncementMessages(form.announcement_text).length} رسائل ·{' '}
+                          {isSettingEnabled(form.announcement_enabled)
+                            ? 'مفعّل للظهور أسفل الصورة الرئيسية'
+                            : 'مخفي حالياً — فعّل الخيار أعلاه لإظهاره'}
+                          ):
                         </div>
                         <div
                           style={{
@@ -2578,13 +2832,30 @@ export function AdminSettingsPage() {
                           <div className="ticker-viewport flex-1 py-2 flex items-center min-w-0">
                             <div
                               dir={/[\u0600-\u06FF]/.test(form.announcement_text) ? 'rtl' : 'ltr'}
-                              className={`ticker-track px-3 ${
+                              style={
+                                {
+                                  '--ticker-duration': `${resolveAnnouncementDurationSec(
+                                    form.announcement_text,
+                                    form.announcement_speed
+                                  )}s`,
+                                } as React.CSSProperties
+                              }
+                              className={`ticker-track px-3 inline-flex items-center gap-6 ${
                                 /[\u0600-\u06FF]/.test(form.announcement_text)
                                   ? 'animate-ticker-ltr'
                                   : 'animate-ticker-rtl'
                               }`}
                             >
-                              {form.announcement_text}
+                              {parseAnnouncementMessages(form.announcement_text).map((msg, idx) => (
+                                <React.Fragment key={idx}>
+                                  {idx > 0 && (
+                                    <span className="opacity-65 text-xs select-none" aria-hidden="true">
+                                      ✦
+                                    </span>
+                                  )}
+                                  <span className="whitespace-nowrap">{msg}</span>
+                                </React.Fragment>
+                              ))}
                             </div>
                           </div>
                         </div>
@@ -2652,6 +2923,496 @@ export function AdminSettingsPage() {
                       />
                       <span>إظهار ترقيم الصور وزر التكبير أسفل كل بطاقة صورة</span>
                     </label>
+                  </div>
+                </section>
+
+                {/* Honor Roll & Creative Student Portfolio Settings */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                        <Award className="w-5 h-5 text-amber-600" />
+                        <span>ملف التلميذ المبدع ولوحة الشرف</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-1">
+                        تفعيل صفحة لكل تلميذ تجمع جميع إنتاجاته عند النقر على اسمه، والتحكم في موضع وشكل لوحة الشرف بالمنصة.
+                      </p>
+                    </div>
+                    <a
+                      href="/students"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>معاينة صفحة لوحة الشرف</span>
+                    </a>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <label className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.honor_roll_enabled !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            honor_roll_enabled: f.honor_roll_enabled === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>تفعيل لوحة الشرف</span>
+                    </label>
+                    <label className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.honor_roll_clickable_names !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            honor_roll_clickable_names:
+                              f.honor_roll_clickable_names === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>جعل أسماء التلاميذ قابلة للنقر</span>
+                    </label>
+                    <label className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.honor_roll_show_in_nav === '1'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            honor_roll_show_in_nav: f.honor_roll_show_in_nav === '1' ? '0' : '1',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>إظهار رابط لوحة الشرف بالقائمة العلوية</span>
+                    </label>
+                    <label className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.honor_roll_show_stats !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            honor_roll_show_stats: f.honor_roll_show_stats === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>عرض الإحصائيات (الأعمال والتشجيع)</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        عنوان ركن لوحة الشرف
+                      </label>
+                      <input
+                        type="text"
+                        value={form.honor_roll_title}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, honor_roll_title: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        مكان الظهور بالمنصة
+                      </label>
+                      <select
+                        value={form.honor_roll_placement || 'both'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, honor_roll_placement: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="both">الصفحة الرئيسية + صفحة التلاميذ</option>
+                        <option value="home_top">أعلى الصفحة الرئيسية</option>
+                        <option value="home_bottom">أسفل الصفحة الرئيسية</option>
+                        <option value="page_only">في صفحة التلاميذ المستقلة فقط</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        شكل العرض والتصميم
+                      </label>
+                      <select
+                        value={form.honor_roll_style || 'cards'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, honor_roll_style: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="cards">بطاقات تفاعلية أنيقة</option>
+                        <option value="podium">منصة التتويج (المراتب الأولى)</option>
+                        <option value="table">جدول لوحة الشرف المرتب</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        عدد التلاميذ الظاهرين بالرئيسية
+                      </label>
+                      <select
+                        value={form.honor_roll_limit || '6'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, honor_roll_limit: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="3">أفضل 3 تلاميذ</option>
+                        <option value="6">أفضل 6 تلاميذ</option>
+                        <option value="9">أفضل 9 تلاميذ</option>
+                        <option value="12">أفضل 12 تلميذاً</option>
+                      </select>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Events Calendar & Countdown Settings */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                        <Calendar className="w-5 h-5 text-[#1E40AF]" />
+                        <span>تقويم الأنشطة والعد التنازلي للفعاليات القادمة</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-1">
+                        بطاقة تفاعلية تعرض عدّاداً تنازلياً للحدث المدرسي القادم مع جدول الفعاليات والمناسبات التربوية.
+                      </p>
+                    </div>
+                    <a
+                      href="/events"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>معاينة صفحة التقويم</span>
+                    </a>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.events_enabled === '1'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            events_enabled: f.events_enabled === '1' ? '0' : '1',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>تفعيل تقويم الأنشطة</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.events_show_in_nav === '1'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            events_show_in_nav: f.events_show_in_nav === '1' ? '0' : '1',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>إظهار التقويم بالقائمة العلوية</span>
+                    </label>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        مكان الظهور بالرئيسية
+                      </label>
+                      <select
+                        value={form.events_placement || 'home_top'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, events_placement: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="home_top">أعلى الصفحة الرئيسية</option>
+                        <option value="home_bottom">أسفل الصفحة الرئيسية</option>
+                        <option value="both">أعلى وأسفل الصفحة الرئيسية</option>
+                        <option value="page_only">في صفحة التقويم المستقلة فقط</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        شكل العرض
+                      </label>
+                      <select
+                        value={form.events_style || 'banner'}
+                        onChange={(e) => setForm((f) => ({ ...f, events_style: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="banner">شريط عداد بارز + أبرز الفعاليات</option>
+                        <option value="cards">بطاقات الفعاليات الشبكية</option>
+                        <option value="timeline">خط زمني متسلسل (Timeline)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      عنوان ركن تقويم الأنشطة
+                    </label>
+                    <input
+                      type="text"
+                      value={form.events_title}
+                      onChange={(e) => setForm((f) => ({ ...f, events_title: e.target.value }))}
+                      className="w-full px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                    />
+                  </div>
+
+                  <div className="space-y-3 pt-2 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs sm:text-sm font-bold text-slate-800">
+                        قائمة الفعاليات والمناسبات ({eventsList.length})
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEventsList(DEFAULT_EVENTS_CALENDAR)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>استعادة الافتراضية</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEventsList((prev) => [
+                              ...prev,
+                              {
+                                id: `evt-${Date.now()}`,
+                                title: '',
+                                date_iso: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 16),
+                                category: 'نشاط مدرسي',
+                                location: 'فضاء المؤسسة',
+                                description: '',
+                                link_url: '',
+                                enabled: true,
+                              },
+                            ])
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1E40AF] text-white text-xs font-medium hover:bg-[#1E3A8A] cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>إضافة فعالية جديدة</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      {eventsList.map((evt, idx) => (
+                        <div
+                          key={evt.id}
+                          className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={evt.enabled !== false}
+                                onChange={() =>
+                                  setEventsList((prev) =>
+                                    prev.map((e, i) =>
+                                      i === idx ? { ...e, enabled: !(e.enabled !== false) } : e
+                                    )
+                                  )
+                                }
+                                className="w-4 h-4 accent-[#1E40AF]"
+                              />
+                              <span>فعالية #{idx + 1}</span>
+                            </label>
+                            <ConfirmDeleteDropdown
+                              message={`هل تريد حذف الفعالية «${evt.title || idx + 1}»؟`}
+                              onConfirm={() =>
+                                setEventsList((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              renderTrigger={({ onClick }) => (
+                                <button
+                                  type="button"
+                                  onClick={onClick}
+                                  className="p-1.5 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                  title="حذف الفعالية"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                            <input
+                              type="text"
+                              value={evt.title}
+                              onChange={(e) =>
+                                setEventsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, title: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="اسم الفعالية *"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            />
+                            <input
+                              type="datetime-local"
+                              dir="ltr"
+                              value={evt.date_iso.slice(0, 16)}
+                              onChange={(e) =>
+                                setEventsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, date_iso: e.target.value } : x
+                                  )
+                                )
+                              }
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-left"
+                            />
+                            <input
+                              type="text"
+                              value={evt.category}
+                              onChange={(e) =>
+                                setEventsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, category: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="المجال (علوم، قراءة...)"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            />
+                            <input
+                              type="text"
+                              value={evt.location}
+                              onChange={(e) =>
+                                setEventsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, location: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="المكان (المكتبة، القاعة...)"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            />
+                          </div>
+
+                          <input
+                            type="text"
+                            value={evt.description}
+                            onChange={(e) =>
+                              setEventsList((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx ? { ...x, description: e.target.value } : x
+                                )
+                              )
+                            }
+                            placeholder="وصف مختصر للنشاط والهدف منه..."
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+
+                {/* Backup & Restore Card */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                      <Download className="w-5 h-5 text-[#1E40AF]" />
+                      <span>النسخ الاحتياطي والاسترجاع الكامل للمنصة (Backup &amp; Restore)</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                      تصدير جميع بيانات المنصة (الإعدادات، التصنيفات، الإنتاجات، وطلبات الإذاعة) في ملف JSON واحد لحفظه أو استرجاعه عند الانتقال لموسم دراسي جديد.
+                    </p>
+                  </div>
+
+                  {backupFeedback && (
+                    <div
+                      className={`p-3.5 rounded-xl border text-xs sm:text-sm flex items-center gap-2 ${
+                        backupFeedback.type === 'error'
+                          ? 'bg-rose-50 border-rose-200 text-rose-800'
+                          : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      }`}
+                    >
+                      {backupFeedback.type === 'error' ? (
+                        <XCircle className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{backupFeedback.text}</span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-col justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="text-sm font-bold text-slate-900">
+                          تصدير نسخة احتياطية شاملة
+                        </div>
+                        <p className="text-xs text-slate-500 leading-relaxed">
+                          يحفظ نسخة آمنة من كافة محتويات المنصة وإعداداتها (دون كلمات المرور) في جهازك.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={backupBusy}
+                        onClick={handleExportBackup}
+                        className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E40AF] text-white text-xs sm:text-sm font-medium hover:bg-[#1E3A8A] disabled:opacity-60 cursor-pointer"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>{backupBusy ? 'جاري التجهيز...' : 'تنزيل ملف النسخة الاحتياطية (JSON)'}</span>
+                      </button>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/40 flex flex-col justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="text-sm font-bold text-slate-900">
+                          استرجاع نسخة احتياطية محفوظة
+                        </div>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          اختر ملف JSON سبق تصديره لاسترجاع الإعدادات والتصنيفات والإنتاجات.
+                        </p>
+                      </div>
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <input
+                          type="file"
+                          accept="application/json,.json"
+                          onChange={(e) => setBackupImportFile(e.target.files?.[0] || null)}
+                          className="flex-1 text-xs text-slate-700 file:ml-2 file:px-3 file:py-1.5 file:rounded-lg file:border file:border-slate-300 file:bg-white file:text-xs file:font-medium cursor-pointer"
+                        />
+                        <ConfirmActionDropdown
+                          variant="warning"
+                          title="تأكيد استرجاع النسخة الاحتياطية"
+                          message="سيتم استبدال الإعدادات والتصنيفات والإنتاجات الحالية بمحتويات الملف المختار. هل تريد المتابعة؟"
+                          confirmLabel="نعم، استرجاع الآن"
+                          busy={backupBusy}
+                          onConfirm={handleRestoreBackup}
+                          renderTrigger={({ onClick }) => (
+                            <button
+                              type="button"
+                              disabled={!backupImportFile || backupBusy}
+                              onClick={onClick}
+                              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 cursor-pointer shrink-0"
+                            >
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>استرجاع</span>
+                            </button>
+                          )}
+                        />
+                      </div>
+                    </div>
                   </div>
                 </section>
               </div>
@@ -3164,10 +3925,558 @@ export function AdminSettingsPage() {
                         />
                         <span>تشغيل الفيديوهات في المحاور المحددة على شكل صوت بالراديو</span>
                       </label>
+
+                      <label className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={form.radio_sleep_timer_enabled !== '0'}
+                          onChange={() =>
+                            setForm((f) => ({
+                              ...f,
+                              radio_sleep_timer_enabled:
+                                f.radio_sleep_timer_enabled === '0' ? '1' : '0',
+                            }))
+                          }
+                          className="w-4 h-4 accent-[#1E40AF] rounded"
+                        />
+                        <span>تفعيل مؤقت الإيقاف التلقائي (Sleep Timer) بصفحة الإذاعة</span>
+                      </label>
+
+                      <label className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={form.radio_speed_control_enabled !== '0'}
+                          onChange={() =>
+                            setForm((f) => ({
+                              ...f,
+                              radio_speed_control_enabled:
+                                f.radio_speed_control_enabled === '0' ? '1' : '0',
+                            }))
+                          }
+                          className="w-4 h-4 accent-[#1E40AF] rounded"
+                        />
+                        <span>تفعيل التحكم في سرعة التشغيل (0.75x — 2x) بصفحة الإذاعة</span>
+                      </label>
+                    </div>
+
+                    {/* Jingle Frequency & Station Frequency Badge */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-slate-100">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          وتيرة تشغيل الفواصل الإذاعية بين المقاطع
+                        </label>
+                        <select
+                          value={form.radio_jingle_frequency || '1'}
+                          onChange={(e) =>
+                            setForm((f) => ({ ...f, radio_jingle_frequency: e.target.value }))
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                        >
+                          <option value="1">بعد كل مقطع صوتي (كل 1 مقطع)</option>
+                          <option value="2">بعد كل مقطعين صوتيين (كل 2 مقطع)</option>
+                          <option value="3">بعد كل 3 مقاطع صوتية (كل 3 مقاطع)</option>
+                        </select>
+                      </div>
+
+                      <div className="md:col-span-2 p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-800 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={form.radio_badge_visible !== '0'}
+                              onChange={() =>
+                                setForm((f) => ({
+                                  ...f,
+                                  radio_badge_visible:
+                                    f.radio_badge_visible === '0' ? '1' : '0',
+                                }))
+                              }
+                              className="w-4 h-4 accent-[#1E40AF] rounded"
+                            />
+                            <span>إظهار شارة التردد أعلى صفحة الإذاعة المستقلة</span>
+                          </label>
+                        </div>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={form.radio_badge_text}
+                          onChange={(e) =>
+                            setForm((f) => ({ ...f, radio_badge_text: e.target.value }))
+                          }
+                          placeholder="98.4 FM • ON AIR"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-left"
+                        />
+                      </div>
                     </div>
                   </div>
                 </section>
 
+                {/* Weekly Radio Schedule Editor */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                      <Clock className="w-5 h-5 text-[#1E40AF]" />
+                      <span>جدول البرامج الإذاعية الأسبوعي (الصفحة المستقلة)</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      اعرض للزوار مواعيد الفقرات والبودكاست الأسبوعي لإذاعة براعم الجنوب، مع اختيار موضع الجدول وشكله.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.radio_schedule_enabled === '1'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            radio_schedule_enabled: f.radio_schedule_enabled === '1' ? '0' : '1',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>إظهار جدول البرامج الأسبوعي</span>
+                    </label>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        عنوان الجدول
+                      </label>
+                      <input
+                        type="text"
+                        value={form.radio_schedule_title}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_schedule_title: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        موضع الجدول في صفحة الإذاعة
+                      </label>
+                      <select
+                        value={form.radio_schedule_placement || 'below_player'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_schedule_placement: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="below_player">أسفل المشغل</option>
+                        <option value="side_panel">عمود جانبي بجانب المشغل</option>
+                        <option value="collapsible">قسم قابل للفتح والطي</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        شكل العرض
+                      </label>
+                      <select
+                        value={form.radio_schedule_style || 'grid'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_schedule_style: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="grid">شبكة بطاقات</option>
+                        <option value="list">قائمة تفصيلية</option>
+                        <option value="compact">جدول مدمج</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 pt-2 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs sm:text-sm font-bold text-slate-800">
+                        حلقات وبرامج الأسبوع ({scheduleList.length})
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setScheduleList(DEFAULT_RADIO_SCHEDULE)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>استعادة الافتراضي</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setScheduleList((prev) => [
+                              ...prev,
+                              {
+                                id: `sch-${Date.now()}`,
+                                day: 'السبت',
+                                time_slot: '10:00 - 10:30',
+                                program_name: '',
+                                host_name: '',
+                                description: '',
+                                enabled: true,
+                              },
+                            ])
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1E40AF] text-white text-xs font-medium hover:bg-[#1E3A8A] cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>إضافة موعد برنامج</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {scheduleList.map((slot, idx) => (
+                        <div
+                          key={slot.id}
+                          className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={slot.enabled !== false}
+                                onChange={() =>
+                                  setScheduleList((prev) =>
+                                    prev.map((s, i) =>
+                                      i === idx ? { ...s, enabled: !(s.enabled !== false) } : s
+                                    )
+                                  )
+                                }
+                                className="w-4 h-4 accent-[#1E40AF]"
+                              />
+                              <span>البرنامج #{idx + 1}</span>
+                            </label>
+                            <ConfirmDeleteDropdown
+                              message={`هل تريد حذف البرنامج «${slot.program_name || idx + 1}»؟`}
+                              onConfirm={() =>
+                                setScheduleList((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              renderTrigger={({ onClick }) => (
+                                <button
+                                  type="button"
+                                  onClick={onClick}
+                                  className="p-1.5 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                  title="حذف البرنامج"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                            <input
+                              type="text"
+                              value={slot.day}
+                              onChange={(e) =>
+                                setScheduleList((prev) =>
+                                  prev.map((s, i) => (i === idx ? { ...s, day: e.target.value } : s))
+                                )
+                              }
+                              placeholder="اليوم (مثال: الإثنين)"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            />
+                            <input
+                              type="text"
+                              value={slot.time_slot}
+                              onChange={(e) =>
+                                setScheduleList((prev) =>
+                                  prev.map((s, i) =>
+                                    i === idx ? { ...s, time_slot: e.target.value } : s
+                                  )
+                                )
+                              }
+                              placeholder="التوقيت (08:15 - 08:30)"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            />
+                            <input
+                              type="text"
+                              value={slot.program_name}
+                              onChange={(e) =>
+                                setScheduleList((prev) =>
+                                  prev.map((s, i) =>
+                                    i === idx ? { ...s, program_name: e.target.value } : s
+                                  )
+                                )
+                              }
+                              placeholder="اسم البرنامج الإذاعي *"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            />
+                            <input
+                              type="text"
+                              value={slot.host_name}
+                              onChange={(e) =>
+                                setScheduleList((prev) =>
+                                  prev.map((s, i) =>
+                                    i === idx ? { ...s, host_name: e.target.value } : s
+                                  )
+                                )
+                              }
+                              placeholder="المقدّم / النادي"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            />
+                          </div>
+
+                          <input
+                            type="text"
+                            value={slot.description}
+                            onChange={(e) =>
+                              setScheduleList((prev) =>
+                                prev.map((s, i) =>
+                                  i === idx ? { ...s, description: e.target.value } : s
+                                )
+                              )
+                            }
+                            placeholder="نبذة مختصرة عن فقرات البرنامج..."
+                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+
+                {/* Radio Dedications & Suggestions Settings + Admin Moderation Inbox */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                      <MessageSquareHeart className="w-5 h-5 text-rose-600" />
+                      <span>صندوق الإهداءات والاقتراحات للإذاعة ومراجعة الرسائل</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      يتيح للتلاميذ والأسر إرسال تحية أو اقتراح فقرة إذاعية عبر صفحة الإذاعة المستقلة لتصلك هنا للمراجعة والاعتماد.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.radio_requests_enabled !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            radio_requests_enabled:
+                              f.radio_requests_enabled === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>تفعيل صندوق الإهداءات</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.radio_requests_show_approved !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            radio_requests_show_approved:
+                              f.radio_requests_show_approved === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>عرض الرسائل المعتمدة للزوار</span>
+                    </label>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        موضع الصندوق في صفحة الإذاعة
+                      </label>
+                      <select
+                        value={form.radio_requests_placement || 'radio_bottom'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_requests_placement: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="radio_bottom">أسفل مشغل الإذاعة</option>
+                        <option value="radio_side">بجانب مشغل الإذاعة</option>
+                        <option value="floating_btn">زر عائم بزاوية صفحة الإذاعة</option>
+                        <option value="both">بجانب المشغل / أسفل الصفحة مع زر عائم</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        نمط التصميم
+                      </label>
+                      <select
+                        value={form.radio_requests_style || 'glass'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_requests_style: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="glass">زجاجي متكامل مع الإذاعة</option>
+                        <option value="card">بطاقة قياسية واضحة</option>
+                        <option value="compact">مدمج ومختصر</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      عنوان صندوق الإهداءات والاقتراحات
+                    </label>
+                    <input
+                      type="text"
+                      value={form.radio_requests_title}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, radio_requests_title: e.target.value }))
+                      }
+                      className="w-full px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                    />
+                  </div>
+
+                  {/* Moderation Queue */}
+                  <div className="pt-4 border-t border-slate-100 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'all', label: `الكل (${radioRequestsList.length})` },
+                            {
+                              id: 'pending',
+                              label: `قيد المراجعة (${radioRequestsList.filter((r) => r.status === 'pending').length})`,
+                            },
+                            {
+                              id: 'approved',
+                              label: `معتمد (${radioRequestsList.filter((r) => r.status === 'approved').length})`,
+                            },
+                            {
+                              id: 'rejected',
+                              label: `مرفوض (${radioRequestsList.filter((r) => r.status === 'rejected').length})`,
+                            },
+                          ] as const
+                        ).map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setRadioRequestsFilter(tab.id)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
+                              radioRequestsFilter === tab.id
+                                ? 'bg-[#1E40AF] text-white border-[#1E40AF]'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={loadRadioRequests}
+                        disabled={radioRequestsLoading}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{radioRequestsLoading ? 'جاري التحديث...' : 'تحديث الرسائل'}</span>
+                      </button>
+                    </div>
+
+                    {radioRequestsList.filter(
+                      (r) => radioRequestsFilter === 'all' || r.status === radioRequestsFilter
+                    ).length === 0 ? (
+                      <div className="p-6 rounded-xl border border-slate-200 bg-slate-50 text-center text-xs text-slate-500">
+                        لا توجد رسائل إهداء أو اقتراحات في هذه القائمة حالياً.
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
+                        {radioRequestsList
+                          .filter(
+                            (r) =>
+                              radioRequestsFilter === 'all' || r.status === radioRequestsFilter
+                          )
+                          .map((req) => {
+                            const statusBadge =
+                              req.status === 'approved'
+                                ? { label: 'معتمد ومنشور', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
+                                : req.status === 'rejected'
+                                  ? { label: 'مرفوض', cls: 'bg-rose-50 text-rose-700 border-rose-200' }
+                                  : { label: 'بانتظار المراجعة', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
+                            const typeLabel =
+                              req.request_type === 'dedication'
+                                ? 'إهداء وتحية'
+                                : 'اقتراح فقرة';
+                            const busyRow = radioRequestActionId === req.id;
+
+                            return (
+                              <div
+                                key={req.id}
+                                className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-xs sm:text-sm font-bold text-slate-900">
+                                      {req.sender_name}
+                                    </span>
+                                    {req.sender_role && (
+                                      <span className="text-[11px] text-slate-500">
+                                        ({req.sender_role})
+                                      </span>
+                                    )}
+                                    <span className="text-[11px] px-2 py-0.5 rounded bg-blue-50 text-[#1E40AF] border border-blue-200">
+                                      {typeLabel}
+                                    </span>
+                                    <span className={`text-[11px] px-2 py-0.5 rounded border ${statusBadge.cls}`}>
+                                      {statusBadge.label}
+                                    </span>
+                                  </div>
+                                  <span className="text-[11px] text-slate-400 font-mono" dir="ltr">
+                                    {req.created_at.slice(0, 16).replace('T', ' ')}
+                                  </span>
+                                </div>
+
+                                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed bg-white p-2.5 rounded-lg border border-slate-200/80">
+                                  {req.message}
+                                </p>
+
+                                <div className="flex flex-wrap items-center justify-end gap-2">
+                                  {req.status !== 'approved' && (
+                                    <button
+                                      type="button"
+                                      disabled={busyRow}
+                                      onClick={() => handleUpdateRadioRequestStatus(req.id, 'approved')}
+                                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                                    >
+                                      <Check className="w-3.5 h-3.5" />
+                                      <span>اعتماد ونشر</span>
+                                    </button>
+                                  )}
+                                  {req.status !== 'rejected' && (
+                                    <button
+                                      type="button"
+                                      disabled={busyRow}
+                                      onClick={() => handleUpdateRadioRequestStatus(req.id, 'rejected')}
+                                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-medium hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                      <span>رفض</span>
+                                    </button>
+                                  )}
+                                  <ConfirmDeleteDropdown
+                                    message="هل تريد حذف هذه الرسالة نهائياً؟"
+                                    onConfirm={() => handleDeleteRadioRequest(req.id)}
+                                    renderTrigger={({ onClick }) => (
+                                      <button
+                                        type="button"
+                                        disabled={busyRow}
+                                        onClick={onClick}
+                                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-rose-200 bg-white text-rose-700 text-xs font-medium hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <span>حذف</span>
+                                      </button>
+                                    )}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    )}
+                  </div>
+                </section>
               </div>
             )}
 

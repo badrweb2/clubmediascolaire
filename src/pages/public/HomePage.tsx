@@ -19,14 +19,27 @@ import { useApp } from '../../context/AppContext.tsx';
 import { WorkCard } from '../../components/WorkCard.tsx';
 import { AudioRadioPlayer } from '../../components/MediaPlayer.tsx';
 import { FloatingRadioPlayer } from '../../components/FloatingRadioPlayer.tsx';
+import { EventsCountdownSection } from '../../components/EventsCountdownSection.tsx';
+import { HonorRollSection } from './StudentProfilePage.tsx';
 import { isSafeUrl, normalizeImageUrl } from '../../lib/mediaUtils.ts';
 import {
   isSettingEnabled,
+  parseAnnouncementMessages,
+  parseEventsCalendarJson,
   parseHeroExtraButtonsJson,
   parseHeroExtraCoversJson,
+  resolveAnnouncementDurationSec,
 } from '../../lib/settingsDefaults.ts';
 import { resolveBackgroundStyle, resolveCardRadiusClass } from '../../lib/themePresets.ts';
-import type { Category, PlatformSettings, PublicSiteStats, WorkItem } from '../../types.ts';
+import type {
+  Category,
+  EventsStyle,
+  HonorRollEntry,
+  HonorRollStyle,
+  PlatformSettings,
+  PublicSiteStats,
+  WorkItem,
+} from '../../types.ts';
 
 interface BootstrapPayload {
   settings: PlatformSettings;
@@ -55,6 +68,7 @@ export function HomePage() {
   const [failedHeroUrls, setFailedHeroUrls] = useState<Record<string, boolean>>({});
   const [heroSlideIdx, setHeroSlideIdx] = useState(0);
   const [heroHovered, setHeroHovered] = useState(false);
+  const [honorEntries, setHonorEntries] = useState<HonorRollEntry[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -93,7 +107,34 @@ export function HomePage() {
   const homeBgStyle = resolveBackgroundStyle(settings.bg_home || settings.bg_site);
   const isFourCols = settings.cards_per_row === '4';
   const cardsGridClass = isFourCols ? 'lg:grid-cols-4' : 'lg:grid-cols-3';
-  const featuredLimit = isFourCols ? 4 : 3;
+  const sectionLimit = Math.max(3, Math.min(8, Number(settings.home_section_limit) || 4));
+  const showStudentName = settings.privacy_show_student_name !== '0';
+
+  const honorPlacement = settings.honor_roll_placement || 'both';
+  const honorEnabledOnHome =
+    settings.honor_roll_enabled !== '0' &&
+    showStudentName &&
+    honorPlacement !== 'page_only';
+  const honorLimit = Math.max(3, Math.min(24, Number(settings.honor_roll_limit) || 6));
+
+  useEffect(() => {
+    if (!honorEnabledOnHome) {
+      setHonorEntries([]);
+      return;
+    }
+    let active = true;
+    fetch(`/api/public/students?limit=${honorLimit}`)
+      .then((r) => (r.ok ? r.json() : { honorRoll: [] }))
+      .then((payload: { honorRoll?: HonorRollEntry[] }) => {
+        if (active) setHonorEntries(payload.honorRoll || []);
+      })
+      .catch(() => {
+        if (active) setHonorEntries([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [honorEnabledOnHome, honorLimit]);
 
   const heroImages = useMemo(() => {
     const primary = normalizeImageUrl(settings.hero_cover_url);
@@ -119,10 +160,44 @@ export function HomePage() {
   }, [heroImages.length, heroHovered, animationsEnabled]);
 
   const announcementText = (settings.announcement_text || '').trim();
-  const showAnnouncement = isSettingEnabled(settings.announcement_enabled) && announcementText.length > 0;
+  const announcementMessages = useMemo(
+    () => parseAnnouncementMessages(announcementText),
+    [announcementText]
+  );
+  const showAnnouncement =
+    isSettingEnabled(settings.announcement_enabled) && announcementMessages.length > 0;
   const announcementIsArabic = /[\u0600-\u06FF]/.test(announcementText);
   const announcementColor = settings.announcement_bg_color || accentColor;
-  const tickerDurationSec = Math.max(14, Math.min(34, Math.round(announcementText.length * 0.24)));
+  const tickerDurationSec = resolveAnnouncementDurationSec(
+    announcementText,
+    settings.announcement_speed
+  );
+  const eventsCalendarItems = useMemo(
+    () => parseEventsCalendarJson(settings.events_calendar_json),
+    [settings.events_calendar_json]
+  );
+  const eventsPlacement = settings.events_placement || 'home_top';
+  const eventsTitle = settings.events_title || 'تقويم الأنشطة والفعاليات القادمة';
+  const eventsStyle = (settings.events_style as EventsStyle) || 'banner';
+  const honorTitle = settings.honor_roll_title || 'لوحة الشرف — التلاميذ المبدعون';
+  const honorStyle = (settings.honor_roll_style as HonorRollStyle) || 'podium';
+  const honorShowStats = settings.honor_roll_show_stats !== '0';
+  const showEventsTop =
+    settings.events_enabled === '1' &&
+    eventsCalendarItems.length > 0 &&
+    (eventsPlacement === 'home_top' || eventsPlacement === 'both');
+  const showEventsBottom =
+    settings.events_enabled === '1' &&
+    eventsCalendarItems.length > 0 &&
+    (eventsPlacement === 'home_bottom' || eventsPlacement === 'both');
+  const showHonorTop =
+    honorEnabledOnHome &&
+    (honorPlacement === 'home_top' || honorPlacement === 'both') &&
+    honorEntries.length > 0;
+  const showHonorBottom =
+    honorEnabledOnHome &&
+    (honorPlacement === 'home_bottom' || honorPlacement === 'both') &&
+    honorEntries.length > 0;
 
   const heroExtraButtons = useMemo(
     () => parseHeroExtraButtonsJson(settings.hero_extra_buttons_json).filter((btn) => btn.enabled),
@@ -397,11 +472,20 @@ export function HomePage() {
                   <div
                     dir={announcementIsArabic ? 'rtl' : 'ltr'}
                     style={{ '--ticker-duration': `${tickerDurationSec}s` } as React.CSSProperties}
-                    className={`ticker-track text-xs sm:text-sm font-medium px-4 ${
+                    className={`ticker-track text-xs sm:text-sm font-medium px-4 inline-flex items-center gap-6 ${
                       announcementIsArabic ? 'animate-ticker-ltr' : 'animate-ticker-rtl'
                     }`}
                   >
-                    {announcementText}
+                    {announcementMessages.map((msg, idx) => (
+                      <React.Fragment key={`${idx}-${msg.slice(0, 12)}`}>
+                        {idx > 0 && (
+                          <span className="opacity-65 text-xs select-none" aria-hidden="true">
+                            ✦
+                          </span>
+                        )}
+                        <span className="whitespace-nowrap">{msg}</span>
+                      </React.Fragment>
+                    ))}
                   </div>
                 </div>
               </div>
@@ -448,6 +532,30 @@ export function HomePage() {
           )}
         </div>
       </section>
+
+      {/* Top Optional Upcoming Events Countdown & Honor Roll */}
+      {showEventsTop && (
+        <section className="max-w-[1240px] mx-auto px-4 sm:px-6 animate-fade-up">
+          <EventsCountdownSection
+            title={eventsTitle}
+            events={eventsCalendarItems}
+            styleMode={eventsStyle}
+            showStandaloneLink
+          />
+        </section>
+      )}
+
+      {showHonorTop && (
+        <section className="max-w-[1240px] mx-auto px-4 sm:px-6 animate-fade-up">
+          <HonorRollSection
+            title={honorTitle}
+            entries={honorEntries}
+            styleMode={honorStyle}
+            showStats={honorShowStats}
+            showAllLink
+          />
+        </section>
+      )}
 
       {/* 2. Categories Directory */}
       {isSettingEnabled(settings.show_categories_section) && (
@@ -526,7 +634,7 @@ export function HomePage() {
             </div>
           ) : (
             <div className={`grid grid-cols-1 sm:grid-cols-2 ${cardsGridClass} gap-6`}>
-              {(sections?.latest || []).slice(0, isFourCols ? 8 : 6).map((item) => (
+              {(sections?.latest || []).slice(0, sectionLimit).map((item) => (
                 <WorkCard key={item.id} item={item} />
               ))}
             </div>
@@ -564,7 +672,7 @@ export function HomePage() {
                     </button>
                   </div>
                   <div className={`grid grid-cols-1 sm:grid-cols-2 ${cardsGridClass} gap-6`}>
-                    {sections.featured.slice(0, featuredLimit).map((item) => (
+                    {sections.featured.slice(0, sectionLimit).map((item) => (
                       <WorkCard key={item.id} item={item} />
                     ))}
                   </div>
@@ -592,7 +700,7 @@ export function HomePage() {
                     </button>
                   </div>
                   <div className={`grid grid-cols-1 sm:grid-cols-2 ${cardsGridClass} gap-6`}>
-                    {sections.mostViewed.slice(0, featuredLimit).map((item) => (
+                    {sections.mostViewed.slice(0, sectionLimit).map((item) => (
                       <WorkCard key={item.id} item={item} />
                     ))}
                   </div>
@@ -625,11 +733,13 @@ export function HomePage() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {sections.radioCorner.slice(0, 2).map((audio) => (
+              {sections.radioCorner.slice(0, sectionLimit).map((audio) => (
                 <div key={audio.id} className="space-y-2">
-                  {audio.source_method === 'direct' ? (
+                  {audio.source_method === 'direct' ||
+                  (audio.embed_url || '').includes('drive.google.com') ? (
                     <AudioRadioPlayer
                       src={audio.embed_url}
+                      introSrc={audio.intro_audio_url}
                       title={audio.title}
                       thumbnailUrl={audio.thumbnail_url}
                       compact
@@ -638,7 +748,11 @@ export function HomePage() {
                     <WorkCard item={audio} />
                   )}
                   <div className="flex items-center justify-between px-1 text-xs text-slate-500">
-                    <span>{audio.student_name || 'فريق الإذاعة المدرسية'}</span>
+                    <span>
+                      {showStudentName
+                        ? audio.student_name || 'فريق الإذاعة المدرسية'
+                        : 'إنتاج إذاعي مدرسي'}
+                    </span>
                     <button
                       type="button"
                       onClick={() => navigate(`/work/${audio.id}`)}
@@ -676,7 +790,7 @@ export function HomePage() {
                 </button>
               </div>
               <div className={`grid grid-cols-1 sm:grid-cols-2 ${cardsGridClass} gap-6`}>
-                {sections.artCorner.slice(0, featuredLimit).map((item) => (
+                {sections.artCorner.slice(0, sectionLimit).map((item) => (
                   <WorkCard key={item.id} item={item} />
                 ))}
               </div>
@@ -704,7 +818,7 @@ export function HomePage() {
                 </button>
               </div>
               <div className={`grid grid-cols-1 sm:grid-cols-2 ${cardsGridClass} gap-6`}>
-                {sections.videoCorner.slice(0, featuredLimit).map((item) => (
+                {sections.videoCorner.slice(0, sectionLimit).map((item) => (
                   <WorkCard key={item.id} item={item} />
                 ))}
               </div>
@@ -732,13 +846,37 @@ export function HomePage() {
                 </button>
               </div>
               <div className={`grid grid-cols-1 sm:grid-cols-2 ${cardsGridClass} gap-6`}>
-                {sections.projectCorner.slice(0, featuredLimit).map((item) => (
+                {sections.projectCorner.slice(0, sectionLimit).map((item) => (
                   <WorkCard key={item.id} item={item} />
                 ))}
               </div>
             </div>
           )}
       </section>
+
+      {/* Bottom Optional Events & Honor Roll */}
+      {showHonorBottom && (
+        <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pb-4 animate-fade-up">
+          <HonorRollSection
+            title={honorTitle}
+            entries={honorEntries}
+            styleMode={honorStyle}
+            showStats={honorShowStats}
+            showAllLink
+          />
+        </section>
+      )}
+
+      {showEventsBottom && (
+        <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pb-6 animate-fade-up">
+          <EventsCountdownSection
+            title={eventsTitle}
+            events={eventsCalendarItems}
+            styleMode={eventsStyle}
+            showStandaloneLink
+          />
+        </section>
+      )}
     </div>
   );
 }

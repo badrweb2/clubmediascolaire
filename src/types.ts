@@ -50,6 +50,7 @@ export interface WorkItem {
   original_url: string;
   embed_url: string;
   media_mime: string;
+  intro_audio_url?: string;
   thumbnail_url: string;
   gallery_urls: string[];
   extra_media: ExtraMediaItem[];
@@ -64,6 +65,7 @@ export interface WorkItem {
   embed_status: EmbedHealth;
   embed_note: string;
   views_count: number;
+  likes_count: number;
   sort_order: number;
   is_sample: boolean;
   created_at: string;
@@ -118,9 +120,12 @@ export interface PlatformSettings {
   video_corner_title: string;
   show_project_corner: string;
   project_corner_title: string;
-  // Display preferences
+  // Display preferences & Privacy
   show_view_counts: string;
   show_share_button: string;
+  home_section_limit: string;
+  privacy_show_student_name: string;
+  privacy_show_grade_section: string;
   // About page & supervisor
   about_button_label: string;
   about_title: string;
@@ -145,6 +150,7 @@ export interface PlatformSettings {
   announcement_enabled: string;
   announcement_text: string;
   announcement_bg_color: string;
+  announcement_speed: string;
   default_catalog_sort: string;
   font_size_scale: string;
   cards_per_row: string;
@@ -155,6 +161,22 @@ export interface PlatformSettings {
   hero_extra_covers_json: string;
   ui_sound_preset: string;
   social_links_json: string;
+  // Honor Roll & Creative Student Portfolio
+  honor_roll_enabled: string;
+  honor_roll_clickable_names: string;
+  honor_roll_show_in_nav: string;
+  honor_roll_title: string;
+  honor_roll_placement: string;
+  honor_roll_style: string;
+  honor_roll_limit: string;
+  honor_roll_show_stats: string;
+  // Events Calendar & Live Countdown
+  events_enabled: string;
+  events_show_in_nav: string;
+  events_title: string;
+  events_placement: string;
+  events_style: string;
+  events_calendar_json: string;
   // Floating & Standalone Dual-Mode Radio Station
   radio_enabled: string;
   radio_station_name: string;
@@ -165,6 +187,9 @@ export interface PlatformSettings {
   radio_live_stream_url: string;
   radio_live_active: string;
   radio_jingle_url: string;
+  radio_jingle_frequency: string;
+  radio_badge_visible: string;
+  radio_badge_text: string;
   radio_gdrive_audio_url: string;
   radio_pinned_below_announcement: string;
   radio_logo_url: string;
@@ -173,10 +198,93 @@ export interface PlatformSettings {
   radio_show_visualizer: string;
   radio_include_video_as_audio: string;
   radio_default_collapsed: string;
+  // Radio Dedications/Suggestions & Schedule & Controls
+  radio_requests_enabled: string;
+  radio_requests_title: string;
+  radio_requests_placement: string;
+  radio_requests_style: string;
+  radio_requests_show_approved: string;
+  radio_schedule_enabled: string;
+  radio_schedule_title: string;
+  radio_schedule_placement: string;
+  radio_schedule_style: string;
+  radio_schedule_json: string;
+  radio_sleep_timer_enabled: string;
+  radio_speed_control_enabled: string;
   // Gallery & Project Extra Images Display Settings
   gallery_layout_mode: string;
   gallery_click_zoom: string;
   gallery_show_captions: string;
+}
+
+export type AnnouncementSpeed = 'slow' | 'normal' | 'fast';
+export type HonorRollStyle = 'cards' | 'podium' | 'table';
+export type HonorRollPlacement = 'both' | 'home_top' | 'home_bottom' | 'page_only';
+export type EventsStyle = 'banner' | 'cards' | 'timeline';
+export type EventsPlacement = 'both' | 'home_top' | 'home_bottom' | 'page_only';
+export type RadioRequestsPlacement = 'radio_bottom' | 'radio_side' | 'floating_btn' | 'both';
+export type RadioRequestsStyle = 'card' | 'compact' | 'glass';
+export type RadioSchedulePlacement = 'below_player' | 'side_panel' | 'collapsible';
+export type RadioScheduleStyle = 'grid' | 'list' | 'compact';
+
+export interface PlatformEventItem {
+  id: string;
+  title: string;
+  date_iso: string;
+  category: string;
+  location: string;
+  description: string;
+  link_url?: string;
+  enabled: boolean;
+}
+
+export interface RadioScheduleItem {
+  id: string;
+  day: string;
+  time_slot: string;
+  program_name: string;
+  host_name: string;
+  description: string;
+  enabled: boolean;
+}
+
+export interface RadioRequestItem {
+  id: number;
+  sender_name: string;
+  sender_role: string;
+  request_type: 'dedication' | 'suggestion';
+  target_person: string;
+  message: string;
+  status: 'pending' | 'approved' | 'rejected';
+  admin_note: string;
+  created_at: string;
+}
+
+export interface HonorRollEntry {
+  student_name: string;
+  grade_level: string;
+  class_section: string;
+  works_count: number;
+  total_views: number;
+  total_likes: number;
+  latest_thumbnail: string;
+  latest_title: string;
+  categories: string[];
+}
+
+export interface StudentPortfolioResponse {
+  privacy_hidden?: boolean;
+  honorRoll: HonorRollEntry[];
+  student?: {
+    student_name: string;
+    grade_level: string;
+    class_section: string;
+    works_count: number;
+    total_views: number;
+    total_likes: number;
+    categories: string[];
+  } | null;
+  works?: WorkItem[];
 }
 
 export type RadioThemeId =
@@ -204,6 +312,7 @@ export interface RadioTrack {
   originalUrl: string;
   embedUrl: string;
   streamUrl: string;
+  introUrl?: string;
   youtubeId: string | null;
   gdriveFileId: string | null;
   thumbnailUrl: string;
