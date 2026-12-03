@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS work_items (
   original_url TEXT NOT NULL,
   embed_url TEXT NOT NULL,
   media_mime TEXT NOT NULL DEFAULT '',
+  intro_audio_url TEXT NOT NULL DEFAULT '',
   thumbnail_url TEXT NOT NULL DEFAULT '',
   gallery_urls TEXT NOT NULL DEFAULT '[]',
   extra_media TEXT NOT NULL DEFAULT '[]',
@@ -57,6 +58,7 @@ CREATE TABLE IF NOT EXISTS work_items (
   embed_status TEXT NOT NULL DEFAULT 'ok',
   embed_note TEXT NOT NULL DEFAULT '',
   views_count INTEGER NOT NULL DEFAULT 0,
+  likes_count INTEGER NOT NULL DEFAULT 0,
   sort_order INTEGER NOT NULL DEFAULT 0,
   is_sample INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -71,3 +73,14 @@ CREATE TABLE IF NOT EXISTS platform_visits (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS radio_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sender_name TEXT NOT NULL,
+  sender_role TEXT NOT NULL DEFAULT '',
+  request_type TEXT NOT NULL DEFAULT 'dedication',
+  target_person TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  admin_note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

@@ -1083,7 +1083,7 @@ export function MediaPlayer({
     }
 
     // 3. Audio with unified intro + Google Drive proxy playback (one single player for user)
-    if (contentType === 'audio') {
+    if (contentType === 'audio' && sourceMethod !== 'youtube') {
       const cleanIntro = (introAudioUrl || '').trim();
       const hasGlobalIntro =
         globalAudioIntros.length > 0 ||
