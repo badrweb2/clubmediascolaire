@@ -51,6 +51,7 @@ import {
   DEFAULT_PLATFORM_SETTINGS,
   DEFAULT_RADIO_SCHEDULE,
   DEFAULT_SOCIAL_LINKS,
+  EVENTS_CARD_THEME_OPTIONS,
   GALLERY_LAYOUT_OPTIONS,
   RADIO_THEME_OPTIONS,
   SOCIAL_ICON_OPTIONS,
@@ -84,10 +85,16 @@ import {
 } from '../../lib/uiSounds.ts';
 import { playRadioTransitionStinger } from '../../lib/radioEffects.ts';
 import { resolveRadioTheme } from '../../lib/radioThemes.ts';
+import { resolveEventsThemeStyles } from '../../components/EventsCountdownSection.tsx';
 import type {
   AdminPermission,
   AdminUserSummary,
   CustomNavItem,
+  EventsCardRadius,
+  EventsCardShadow,
+  EventsCardThemeId,
+  EventsFontSize,
+  EventsStyle,
   FaqItem,
   PlatformEventItem,
   PlatformSettings,
@@ -397,6 +404,7 @@ export function AdminSettingsPage() {
         hero_cover_url: normalizeImageUrl(merged.hero_cover_url),
         logo_url: normalizeImageUrl(merged.logo_url),
         radio_logo_url: normalizeImageUrl(merged.radio_logo_url),
+        radio_on_air_image_url: normalizeImageUrl(merged.radio_on_air_image_url || ''),
         bg_site: normalizeBackgroundValue(merged.bg_site),
         bg_home: normalizeBackgroundValue(merged.bg_home),
         bg_pages: normalizeBackgroundValue(merged.bg_pages),
@@ -2125,6 +2133,214 @@ export function AdminSettingsPage() {
                     />
                   </div>
                 </section>
+
+                {/* Events Calendar Visual Appearance (Font Size, Card Themes, Radius, Shadow) */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                      <Calendar className="w-5 h-5 text-[#1E40AF]" />
+                      <span>تنسيق ومظهر جدول الأنشطة والفعاليات (حجم الخط وتيمات البطاقات)</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      تحكم في حجم الخط، تيمات الألوان، استدارة الزوايا، وظلال بطاقات جدول الأنشطة في الصفحة الرئيسية وفي صفحة التقويم المستقلة.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        حجم الخط في جدول الأنشطة
+                      </label>
+                      <select
+                        value={form.events_font_size || 'normal'}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            events_font_size: e.target.value as EventsFontSize,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="small">صغير ومضغوط</option>
+                        <option value="normal">متوازن (الافتراضي)</option>
+                        <option value="large">كبير وواضح</option>
+                        <option value="xlarge">كبير جداً للعناوين البارزة</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        استدارة حواف البطاقات
+                      </label>
+                      <select
+                        value={form.events_card_radius || 'soft'}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            events_card_radius: e.target.value as EventsCardRadius,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="soft">ناعمة ومستديرة (الافتراضي)</option>
+                        <option value="rounded">زوايا متوسطة</option>
+                        <option value="sharp">حواف رسمية حادة</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        ظلال وعمق البطاقات
+                      </label>
+                      <select
+                        value={form.events_card_shadow || 'soft'}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            events_card_shadow: e.target.value as EventsCardShadow,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="flat">مسطح بدون ظل</option>
+                        <option value="soft">ظل ناعم متوازن (الافتراضي)</option>
+                        <option value="elevated">ظل بارز ومجسم</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        نمط عرض جدول الأنشطة
+                      </label>
+                      <select
+                        value={form.events_style || 'banner'}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            events_style: e.target.value as EventsStyle,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="banner">بانر رئيسي مع عد تنازلي + بطاقات</option>
+                        <option value="cards">شبكة بطاقات متساوية</option>
+                        <option value="timeline">خط زمني متسلسل</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <div className="text-xs font-bold text-slate-800">
+                      تيمات بطاقات جدول الأنشطة:
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      {EVENTS_CARD_THEME_OPTIONS.map((tOpt) => {
+                        const selected = (form.events_card_theme || 'royal-blue') === tOpt.id;
+                        return (
+                          <button
+                            key={tOpt.id}
+                            type="button"
+                            onClick={() =>
+                              setForm((f) => ({
+                                ...f,
+                                events_card_theme: tOpt.id as EventsCardThemeId,
+                              }))
+                            }
+                            className={`text-right p-3.5 rounded-xl border transition-all cursor-pointer space-y-2 ${
+                              selected
+                                ? 'border-[#1E40AF] bg-blue-50/50 ring-2 ring-[#1E40AF]/20'
+                                : 'border-slate-200 bg-white hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-900">
+                                {tOpt.label}
+                              </span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {tOpt.swatch.map((hex, i) => (
+                                  <span
+                                    key={`${tOpt.id}-${i}`}
+                                    style={{ backgroundColor: hex }}
+                                    className="w-3.5 h-3.5 rounded-full border border-black/15"
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                            <p className="text-[11px] text-slate-500 leading-relaxed">
+                              {tOpt.description}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Live Events Appearance Mini Preview */}
+                  {(() => {
+                    const previewTheme = resolveEventsThemeStyles(form.events_card_theme);
+                    const previewRadius =
+                      form.events_card_radius === 'sharp'
+                        ? 'rounded-xl'
+                        : form.events_card_radius === 'rounded'
+                          ? 'rounded-2xl'
+                          : 'rounded-3xl';
+                    const previewShadow =
+                      form.events_card_shadow === 'flat'
+                        ? 'shadow-none'
+                        : form.events_card_shadow === 'elevated'
+                          ? 'shadow-xl'
+                          : 'shadow-md';
+                    const previewTitleSize =
+                      form.events_font_size === 'small'
+                        ? 'text-sm'
+                        : form.events_font_size === 'large'
+                          ? 'text-lg'
+                          : form.events_font_size === 'xlarge'
+                            ? 'text-xl'
+                            : 'text-base';
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium text-slate-500">
+                          معاينة فورية لتنسيق بطاقة الفعاليات المختار:
+                        </div>
+                        <div
+                          className={`${previewRadius} ${previewShadow} ${previewTheme.heroBox} border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4`}
+                        >
+                          <div>
+                            <span
+                              className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border mb-1.5 ${previewTheme.heroBadge}`}
+                            >
+                              الفعالية القادمة · مسابقة ثقافية
+                            </span>
+                            <div className={`${previewTitleSize} font-bold ${previewTheme.heroTitle}`}>
+                              {form.events_title || 'تقويم الأنشطة والفعاليات القادمة'}
+                            </div>
+                            <div className={`text-xs mt-1 ${previewTheme.heroDesc}`}>
+                              نموذج معاينة لتيم البطاقة وحجم الخط واستدارة الزوايا المختارة.
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0" dir="ltr">
+                            {[
+                              { val: '12', lbl: 'يوم' },
+                              { val: '05', lbl: 'ساعة' },
+                              { val: '30', lbl: 'دقيقة' },
+                            ].map((u) => (
+                              <div
+                                key={u.lbl}
+                                className={`rounded-xl px-2.5 py-1.5 text-center border ${previewTheme.countdownDarkTile}`}
+                              >
+                                <div className="text-sm font-extrabold tabular-nums">{u.val}</div>
+                                <div className={`text-[10px] ${previewTheme.countdownDarkSub}`}>
+                                  {u.lbl}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </section>
               </div>
             )}
 
@@ -2715,6 +2931,29 @@ export function AdminSettingsPage() {
                     </div>
                     <p className="text-xs text-slate-600">
                       نموذج لعرض العناوين والفقرات التربوية بالخط العربي المختار عند حفظ الإعدادات.
+                    </p>
+                  </div>
+
+                  {/* Global Audio Intro URL (Direct or Google Drive File/Folder, randomized if multiple) */}
+                  <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/40 space-y-2.5">
+                    <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                      <Volume2 className="w-4 h-4 text-[#1E40AF]" />
+                      <span>رابط المقدمة الصوتية الافتراضية لصوتيات المنصة (اختياري)</span>
+                    </div>
+                    <textarea
+                      dir="ltr"
+                      rows={3}
+                      value={form.global_audio_intro_url || ''}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, global_audio_intro_url: e.target.value }))
+                      }
+                      placeholder={
+                        'https://drive.google.com/drive/folders/...\nأو رابط مباشر لملف MP3/WAV أو عدة روابط في أسطر منفصلة'
+                      }
+                      className="w-full px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-left leading-relaxed"
+                    />
+                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                      يمكنك لصق رابط ملف صوتي مباشر أو رابط ملف أو مجلد Google Drive (يحتوي على مجموعة مقدمات صوتية). يتم اختيار مقدمة صوتية <strong>عشوائياً</strong> وتشغيلها تلقائياً قبل أي ملف صوتي على المنصة (في حال لم يتم تخصيص مقدمة خاصة لذلك الملف بعينه).
                     </p>
                   </div>
 
@@ -3670,6 +3909,39 @@ export function AdminSettingsPage() {
                       </div>
                       <p className="text-[11px] text-slate-500 mt-1">
                         اتركه فارغاً لاستخدام أيقونة المذياع الافتراضية، أو الصق رابط صورة مباشرة أو رابط مشاركة Google Drive.
+                      </p>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        رابط صورة مربع «يُبث الآن على الأثير» (اختياري — تظهر بجانب عنوان المقطع)
+                      </label>
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={form.radio_on_air_image_url || ''}
+                          onChange={(e) =>
+                            setForm((f) => ({
+                              ...f,
+                              radio_on_air_image_url: normalizeImageUrl(e.target.value),
+                            }))
+                          }
+                          placeholder="https://... أو رابط صورة Google Drive لمربع البث الآن"
+                          className="flex-1 px-3.5 py-2 rounded-lg border border-slate-300 text-sm text-left"
+                        />
+                        {isSafeUrl(normalizeImageUrl(form.radio_on_air_image_url || '')) && (
+                          <div className="w-12 h-12 rounded-xl border border-slate-200 bg-slate-50 overflow-hidden shrink-0 flex items-center justify-center">
+                            <img
+                              src={normalizeImageUrl(form.radio_on_air_image_url || '')}
+                              alt="معاينة صورة البث الآن"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        تظهر هذه الصورة في صندوق «يُبث الآن على الأثير:» بصفحة الإذاعة المستقلة؛ وعند تركه فارغاً تظهر صورة الغلاف الخاصة بالمقطع أو أيقونة القرص الدوار.
                       </p>
                     </div>
                     <div className="sm:col-span-2">
