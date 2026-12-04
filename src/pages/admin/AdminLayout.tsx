@@ -19,8 +19,19 @@ interface AdminLayoutProps {
 }
 
 export function AdminLayout({ title, children }: AdminLayoutProps) {
-  const { pathname, navigate, settings, auth, clearSession, hasPermission } = useApp();
+  const {
+    pathname,
+    navigate,
+    settings,
+    auth,
+    clearSession,
+    hasPermission,
+    hasAnyPermission,
+    isAssistantTeacherOnly,
+  } = useApp();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const canAccessWorks = hasAnyPermission(['manage_works', 'submit_pending_works']);
 
   const allMenuItems: Array<{
     label: string;
@@ -30,16 +41,16 @@ export function AdminLayout({ title, children }: AdminLayoutProps) {
   }> = [
     { label: 'لوحة التحكم والإحصائيات', path: '/admin', icon: LayoutDashboard, visible: true },
     {
-      label: 'إضافة محتوى جديد',
+      label: isAssistantTeacherOnly ? 'رفع إنتاج للمراجعة' : 'إضافة محتوى جديد',
       path: '/admin/add',
       icon: PlusCircle,
-      visible: hasPermission('manage_works'),
+      visible: canAccessWorks,
     },
     {
-      label: 'إدارة المحتويات',
+      label: isAssistantTeacherOnly ? 'أعمالي المرسلة' : 'إدارة المحتويات',
       path: '/admin/works',
       icon: ListChecks,
-      visible: hasPermission('manage_works'),
+      visible: canAccessWorks,
     },
     {
       label: 'إدارة التصنيفات',
@@ -212,17 +223,17 @@ export function AdminLayout({ title, children }: AdminLayoutProps) {
 
           <div className="flex items-center gap-3 shrink-0">
             <span className="hidden sm:inline text-xs text-slate-500">
-              {auth.isPrimary ? 'المدير:' : 'المشرف:'}{' '}
+              {auth.isPrimary ? 'المدير:' : isAssistantTeacherOnly ? 'أستاذ مساعد:' : 'المشرف:'}{' '}
               <strong className="text-slate-800">{auth.displayName || auth.username}</strong>
             </span>
-            {hasPermission('manage_works') && (
+            {canAccessWorks && (
               <button
                 type="button"
                 onClick={() => navigate('/admin/add')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1E40AF] text-white text-xs font-medium hover:bg-[#1E3A8A] cursor-pointer whitespace-nowrap shrink-0"
               >
                 <PlusCircle className="w-3.5 h-3.5" />
-                <span>إضافة إنتاج</span>
+                <span>{isAssistantTeacherOnly ? 'رفع إنتاج' : 'إضافة إنتاج'}</span>
               </button>
             )}
           </div>

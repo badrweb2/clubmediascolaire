@@ -21,6 +21,9 @@ import { AudioRadioPlayer } from '../../components/MediaPlayer.tsx';
 import { FloatingRadioPlayer } from '../../components/FloatingRadioPlayer.tsx';
 import { EventsCountdownSection } from '../../components/EventsCountdownSection.tsx';
 import { HonorRollSection } from './StudentProfilePage.tsx';
+import { SeriesSection, type SeriesWithWorks } from '../../components/SeriesSection.tsx';
+import { ClubsSection, type ClubWithWorks } from '../../components/ClubsSection.tsx';
+import { CompetitionsSection } from '../../components/CompetitionsSection.tsx';
 import { isSafeUrl, normalizeImageUrl } from '../../lib/mediaUtils.ts';
 import {
   isSettingEnabled,
@@ -33,6 +36,10 @@ import {
 import { resolveBackgroundStyle, resolveCardRadiusClass } from '../../lib/themePresets.ts';
 import type {
   Category,
+  ClubsPlacement,
+  ClubsStyle,
+  CompetitionsPlacement,
+  CompetitionsStyle,
   EventsCardRadius,
   EventsCardShadow,
   EventsCardThemeId,
@@ -42,6 +49,8 @@ import type {
   HonorRollStyle,
   PlatformSettings,
   PublicSiteStats,
+  SeriesPlacement,
+  SeriesStyle,
   WorkItem,
 } from '../../types.ts';
 
@@ -73,6 +82,8 @@ export function HomePage() {
   const [heroSlideIdx, setHeroSlideIdx] = useState(0);
   const [heroHovered, setHeroHovered] = useState(false);
   const [honorEntries, setHonorEntries] = useState<HonorRollEntry[]>([]);
+  const [seriesEntries, setSeriesEntries] = useState<SeriesWithWorks[]>([]);
+  const [clubsEntries, setClubsEntries] = useState<ClubWithWorks[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -139,6 +150,60 @@ export function HomePage() {
       active = false;
     };
   }, [honorEnabledOnHome, honorLimit]);
+
+  const seriesPlacement = (settings.series_placement as SeriesPlacement) || 'home_bottom';
+  const seriesEnabledOnHome =
+    isSettingEnabled(settings.series_enabled) && seriesPlacement !== 'page_only';
+
+  const clubsPlacement = (settings.clubs_placement as ClubsPlacement) || 'home_bottom';
+  const clubsEnabledOnHome =
+    isSettingEnabled(settings.clubs_enabled) && clubsPlacement !== 'page_only';
+
+  const competitionsPlacement =
+    (settings.competitions_placement as CompetitionsPlacement) || 'competitions_page';
+  const competitionsEnabledOnHome =
+    isSettingEnabled(settings.competitions_enabled) &&
+    (competitionsPlacement === 'home_top' ||
+      competitionsPlacement === 'home_bottom' ||
+      competitionsPlacement === 'both');
+
+  useEffect(() => {
+    if (!seriesEnabledOnHome) {
+      setSeriesEntries([]);
+      return;
+    }
+    let active = true;
+    fetch('/api/public/series')
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((payload: { items?: SeriesWithWorks[] }) => {
+        if (active) setSeriesEntries(payload.items || []);
+      })
+      .catch(() => {
+        if (active) setSeriesEntries([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [seriesEnabledOnHome, settings.series_items_json]);
+
+  useEffect(() => {
+    if (!clubsEnabledOnHome) {
+      setClubsEntries([]);
+      return;
+    }
+    let active = true;
+    fetch('/api/public/clubs')
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((payload: { items?: ClubWithWorks[] }) => {
+        if (active) setClubsEntries(payload.items || []);
+      })
+      .catch(() => {
+        if (active) setClubsEntries([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [clubsEnabledOnHome, settings.clubs_list_json]);
 
   const heroImages = useMemo(() => {
     const primary = normalizeImageUrl(settings.hero_cover_url);
@@ -569,6 +634,51 @@ export function HomePage() {
         </section>
       )}
 
+      {competitionsEnabledOnHome &&
+        (competitionsPlacement === 'home_top' || competitionsPlacement === 'both') && (
+          <section className="max-w-[1240px] mx-auto px-4 sm:px-6 animate-fade-up">
+            <CompetitionsSection
+              title={settings.competitions_title || 'المسابقات التفاعلية والتصويت الطلابي'}
+              styleMode={(settings.competitions_style as CompetitionsStyle) || 'podium'}
+              allowVoting={settings.competitions_allow_voting !== '0'}
+              showResults={settings.competitions_show_results !== '0'}
+              showCountdown={settings.competitions_show_countdown !== '0'}
+            />
+          </section>
+        )}
+
+      {seriesEnabledOnHome &&
+        (seriesPlacement === 'home_top' || seriesPlacement === 'both') &&
+        seriesEntries.length > 0 && (
+          <section className="max-w-[1240px] mx-auto px-4 sm:px-6 animate-fade-up">
+            <SeriesSection
+              title={settings.series_title || 'السلاسل وقوائم التشغيل التعليمية'}
+              items={seriesEntries}
+              styleMode={(settings.series_style as SeriesStyle) || 'cards'}
+              showCount={settings.series_show_count !== '0'}
+              showDescription={settings.series_show_description !== '0'}
+              showStandaloneLink
+            />
+          </section>
+        )}
+
+      {clubsEnabledOnHome &&
+        (clubsPlacement === 'home_top' || clubsPlacement === 'both') &&
+        clubsEntries.length > 0 && (
+          <section className="max-w-[1240px] mx-auto px-4 sm:px-6 animate-fade-up">
+            <ClubsSection
+              title={settings.clubs_title || 'الأندية التربوية والمواهب المدرسية'}
+              clubs={clubsEntries}
+              styleMode={(settings.clubs_style as ClubsStyle) || 'cards'}
+              showSupervisor={settings.clubs_show_supervisor !== '0'}
+              showMembers={settings.clubs_show_members !== '0'}
+              showGoals={settings.clubs_show_goals !== '0'}
+              showWorksCount={settings.clubs_show_works_count !== '0'}
+              showStandaloneLink
+            />
+          </section>
+        )}
+
       {/* 2. Categories Directory */}
       {isSettingEnabled(settings.show_categories_section) && (
         <section className="max-w-[1240px] mx-auto px-4 sm:px-6 animate-fade-up">
@@ -893,6 +1003,51 @@ export function HomePage() {
           />
         </section>
       )}
+
+      {seriesEnabledOnHome &&
+        (seriesPlacement === 'home_bottom' || seriesPlacement === 'both') &&
+        seriesEntries.length > 0 && (
+          <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pb-4 animate-fade-up">
+            <SeriesSection
+              title={settings.series_title || 'السلاسل وقوائم التشغيل التعليمية'}
+              items={seriesEntries}
+              styleMode={(settings.series_style as SeriesStyle) || 'cards'}
+              showCount={settings.series_show_count !== '0'}
+              showDescription={settings.series_show_description !== '0'}
+              showStandaloneLink
+            />
+          </section>
+        )}
+
+      {clubsEnabledOnHome &&
+        (clubsPlacement === 'home_bottom' || clubsPlacement === 'both') &&
+        clubsEntries.length > 0 && (
+          <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pb-4 animate-fade-up">
+            <ClubsSection
+              title={settings.clubs_title || 'الأندية التربوية والمواهب المدرسية'}
+              clubs={clubsEntries}
+              styleMode={(settings.clubs_style as ClubsStyle) || 'cards'}
+              showSupervisor={settings.clubs_show_supervisor !== '0'}
+              showMembers={settings.clubs_show_members !== '0'}
+              showGoals={settings.clubs_show_goals !== '0'}
+              showWorksCount={settings.clubs_show_works_count !== '0'}
+              showStandaloneLink
+            />
+          </section>
+        )}
+
+      {competitionsEnabledOnHome &&
+        (competitionsPlacement === 'home_bottom' || competitionsPlacement === 'both') && (
+          <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pb-6 animate-fade-up">
+            <CompetitionsSection
+              title={settings.competitions_title || 'المسابقات التفاعلية والتصويت الطلابي'}
+              styleMode={(settings.competitions_style as CompetitionsStyle) || 'podium'}
+              allowVoting={settings.competitions_allow_voting !== '0'}
+              showResults={settings.competitions_show_results !== '0'}
+              showCountdown={settings.competitions_show_countdown !== '0'}
+            />
+          </section>
+        )}
     </div>
   );
 }

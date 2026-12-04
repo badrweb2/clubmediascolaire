@@ -8,7 +8,7 @@ export type ContentType =
 
 export type SourceMethod = 'gdrive' | 'direct' | 'youtube' | 'project_bundle';
 
-export type PublishStatus = 'published' | 'draft';
+export type PublishStatus = 'published' | 'draft' | 'pending_review' | 'scheduled';
 
 export type EmbedHealth = 'ok' | 'warning' | 'blocked';
 
@@ -45,6 +45,9 @@ export interface WorkItem {
   grade_level: string;
   class_section: string;
   publish_date: string;
+  publish_at?: string;
+  series_id?: string;
+  series_order?: number;
   content_type: ContentType;
   source_method: SourceMethod;
   original_url: string;
@@ -66,8 +69,11 @@ export interface WorkItem {
   embed_note: string;
   views_count: number;
   likes_count: number;
+  comments_count?: number;
   sort_order: number;
   is_sample: boolean;
+  created_by?: string;
+  approved_by?: string;
   created_at: string;
   updated_at: string;
 }
@@ -209,6 +215,8 @@ export interface PlatformSettings {
   radio_requests_placement: string;
   radio_requests_style: string;
   radio_requests_show_approved: string;
+  radio_ticker_include_requests: string;
+  radio_ticker_include_comments: string;
   radio_schedule_enabled: string;
   radio_schedule_title: string;
   radio_schedule_placement: string;
@@ -222,6 +230,52 @@ export interface PlatformSettings {
   gallery_show_captions: string;
   // Global platform-wide audio intro URL / Google Drive folder
   global_audio_intro_url: string;
+  // Moderated Encouraging Comments on Works
+  comments_enabled: string;
+  comments_title: string;
+  comments_placement: string;
+  comments_style: string;
+  comments_show_role: string;
+  comments_limit: string;
+  // Series & Playlists System
+  series_enabled: string;
+  series_show_in_nav: string;
+  series_title: string;
+  series_placement: string;
+  series_style: string;
+  series_show_count: string;
+  series_show_description: string;
+  series_items_json: string;
+  // Independent School Clubs Profiles
+  clubs_enabled: string;
+  clubs_show_in_nav: string;
+  clubs_title: string;
+  clubs_placement: string;
+  clubs_style: string;
+  clubs_show_supervisor: string;
+  clubs_show_members: string;
+  clubs_show_goals: string;
+  clubs_show_works_count: string;
+  clubs_list_json: string;
+  // Interactive Competitions & Voting
+  competitions_enabled: string;
+  competitions_title: string;
+  competitions_placement: string;
+  competitions_style: string;
+  competitions_allow_voting: string;
+  competitions_show_results: string;
+  competitions_show_countdown: string;
+  competitions_json: string;
+  // Scheduled Publishing, Audit Log & Term Reports
+  scheduled_publishing_enabled: string;
+  audit_log_enabled: string;
+  dashboard_show_audit_log: string;
+  audit_log_limit: string;
+  report_term_label: string;
+  report_director_name: string;
+  report_include_stats: string;
+  report_include_students: string;
+  report_include_works: string;
 }
 
 export type AnnouncementSpeed = 'slow' | 'normal' | 'fast';
@@ -244,6 +298,130 @@ export type RadioRequestsPlacement = 'radio_bottom' | 'radio_side' | 'floating_b
 export type RadioRequestsStyle = 'card' | 'compact' | 'glass';
 export type RadioSchedulePlacement = 'below_player' | 'side_panel' | 'collapsible';
 export type RadioScheduleStyle = 'grid' | 'list' | 'compact';
+export type CommentsPlacement = 'below_player' | 'below_details';
+export type CommentsStyle = 'cards' | 'compact' | 'timeline';
+export type SeriesPlacement = 'home_top' | 'home_bottom' | 'page_only' | 'both';
+export type SeriesStyle = 'cards' | 'list' | 'compact';
+export type ClubsPlacement = 'home_top' | 'home_bottom' | 'page_only' | 'both';
+export type ClubsStyle = 'cards' | 'compact' | 'spotlight';
+export type CompetitionsPlacement = 'home_top' | 'home_bottom' | 'competitions_page' | 'both';
+export type CompetitionsStyle = 'podium' | 'cards' | 'compact';
+
+export interface WorkCommentItem {
+  id: number;
+  work_id: number;
+  work_title?: string;
+  author_name: string;
+  author_role: string;
+  message: string;
+  status: 'pending' | 'approved' | 'rejected';
+  admin_note: string;
+  created_at: string;
+}
+
+export interface WorkSeriesItem {
+  id: string;
+  title: string;
+  description: string;
+  cover_url: string;
+  accent_color: string;
+  enabled: boolean;
+}
+
+export interface SchoolClubItem {
+  id: string;
+  name: string;
+  slug: string;
+  tagline: string;
+  goals: string;
+  supervisor: string;
+  members: string[];
+  category_ids: number[];
+  accent_color: string;
+  emblem: string;
+  cover_url: string;
+  enabled: boolean;
+}
+
+export interface CompetitionItem {
+  id: string;
+  title: string;
+  description: string;
+  badge_label: string;
+  end_date_iso: string;
+  status: 'active' | 'upcoming' | 'ended';
+  work_ids: number[];
+  enabled: boolean;
+}
+
+export interface CompetitionPublicView extends CompetitionItem {
+  total_votes: number;
+  user_voted_work_id: number | null;
+  nominees: Array<{
+    work: WorkItem;
+    votes: number;
+  }>;
+}
+
+export interface RadioTickerExtra {
+  text: string;
+  source: 'request' | 'comment';
+}
+
+export interface AuditLogItem {
+  id: number;
+  actor_username: string;
+  actor_display_name: string;
+  action_type: string;
+  entity_type: string;
+  entity_id: string;
+  entity_title: string;
+  details: string;
+  created_at: string;
+}
+
+export interface TermReportData {
+  generated_at: string;
+  school_name: string;
+  platform_title: string;
+  academic_year: string;
+  term_label: string;
+  director_name: string;
+  summary: {
+    total_works: number;
+    published_works: number;
+    pending_review_works: number;
+    scheduled_works: number;
+    draft_works: number;
+    total_views: number;
+    total_likes: number;
+    total_comments: number;
+    total_site_visits: number;
+    unique_students: number;
+  };
+  by_grade: Array<{
+    grade_level: string;
+    works_count: number;
+    total_views: number;
+    total_likes: number;
+  }>;
+  by_category: Array<{
+    category_name: string;
+    works_count: number;
+    total_views: number;
+    total_likes: number;
+  }>;
+  by_club: Array<{
+    club_name: string;
+    supervisor: string;
+    members_count: number;
+    works_count: number;
+    total_views: number;
+    total_likes: number;
+  }>;
+  top_students: HonorRollEntry[];
+  works: WorkItem[];
+}
 
 export interface PlatformEventItem {
   id: string;
@@ -375,6 +553,7 @@ export interface CustomNavItem {
 
 export type AdminPermission =
   | 'manage_works'
+  | 'submit_pending_works'
   | 'delete_works'
   | 'manage_categories'
   | 'manage_settings'
@@ -408,7 +587,11 @@ export interface AdminStats {
   total_presentations: number;
   published_count: number;
   draft_count: number;
+  pending_review_count: number;
+  scheduled_count: number;
+  pending_comments_count: number;
   total_views: number;
+  total_likes: number;
   total_site_visits: number;
   today_site_visits: number;
   unique_visitors: number;

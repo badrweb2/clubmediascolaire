@@ -4,7 +4,9 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  CalendarClock,
   CheckCircle2,
+  Clock,
   Eye,
   FileCheck2,
   FolderKanban,
@@ -12,6 +14,7 @@ import {
   Image as ImageIcon,
   Layers,
   Link2,
+  ListVideo,
   Plus,
   Save,
   Send,
@@ -31,6 +34,22 @@ import {
   normalizeImageUrl,
   parseMediaUrlClient,
 } from '../../lib/mediaUtils.ts';
+import { parseSeriesItemsJson } from '../../lib/settingsDefaults.ts';
+
+function isoToLocalDatetimeInput(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function localDatetimeInputToIso(val: string): string {
+  if (!val.trim()) return '';
+  const d = new Date(val.trim());
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toISOString();
+}
 import type {
   Category,
   ContentType,
@@ -70,8 +89,23 @@ const PRESET_THUMBNAILS = [
 ];
 
 export function AdminWorkEditorPage({ editId }: { editId?: number }) {
-  const { apiFetch, navigate, refreshPublicBootstrap, searchParams, hasPermission } = useApp();
+  const {
+    apiFetch,
+    navigate,
+    refreshPublicBootstrap,
+    searchParams,
+    hasPermission,
+    isAssistantTeacherOnly,
+    settings,
+  } = useApp();
   const fromQuery = searchParams.get('from') || '';
+
+  const canSchedule =
+    !isAssistantTeacherOnly && settings.scheduled_publishing_enabled !== '0';
+  const availableSeries = useMemo(
+    () => parseSeriesItemsJson(settings.series_items_json),
+    [settings.series_items_json]
+  );
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(Boolean(editId));
@@ -92,6 +126,9 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
   const [gradeLevel, setGradeLevel] = useState<string>(GRADE_LEVELS[5]);
   const [classSection, setClassSection] = useState('');
   const [publishDate, setPublishDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [publishAtLocal, setPublishAtLocal] = useState('');
+  const [seriesId, setSeriesId] = useState('');
+  const [seriesOrder, setSeriesOrder] = useState('1');
   const [categoryId, setCategoryId] = useState<number>(1);
   const [subcategoryId, setSubcategoryId] = useState<string>('');
   const [extraCategoryIds, setExtraCategoryIds] = useState<number[]>([]);
@@ -99,7 +136,9 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
   const [thumbnailUrl, setThumbnailUrl] = useState('');
   const [galleryItems, setGalleryItems] = useState<string[]>(['', '']);
   const [keywords, setKeywords] = useState('');
-  const [status, setStatus] = useState<PublishStatus>('draft');
+  const [status, setStatus] = useState<PublishStatus>(() =>
+    isAssistantTeacherOnly ? 'pending_review' : 'draft'
+  );
   const [featured, setFeatured] = useState(false);
   const [sortOrder, setSortOrder] = useState<string>('');
 
@@ -162,6 +201,9 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
         setGradeLevel(item.grade_level);
         setClassSection(item.class_section);
         setPublishDate(item.publish_date);
+        setPublishAtLocal(isoToLocalDatetimeInput(item.publish_at));
+        setSeriesId(item.series_id || '');
+        setSeriesOrder(item.series_order ? String(item.series_order) : '1');
         setCategoryId(item.category_id);
         setSubcategoryId(item.subcategory_id ? String(item.subcategory_id) : '');
         const loadedExtras = Array.isArray(item.extra_category_ids) ? item.extra_category_ids : [];
@@ -415,13 +457,23 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
       return;
     }
 
-    if (targetStatus === 'published' && embedStatus === 'blocked') {
+    if (targetStatus === 'scheduled' && !publishAtLocal.trim()) {
+      setFeedback({
+        type: 'error',
+        text: 'يرجى تحديد تاريخ وساعة النشر التلقائي قبل جدولة الإنتاج.',
+      });
+      return;
+    }
+
+    if ((targetStatus === 'published' || targetStatus === 'scheduled') && embedStatus === 'blocked') {
       setFeedback({
         type: 'error',
         text: 'لا يمكن نشر محتوى يعاني من مشكلة صلاحيات وصول. يرجى حل مشكلة الرابط أو حفظه كمسودة.',
       });
       return;
     }
+
+    const effectiveStatus: PublishStatus = isAssistantTeacherOnly ? 'pending_review' : targetStatus;
 
     setSaving(true);
     try {
@@ -432,6 +484,10 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
         grade_level: gradeLevel,
         class_section: classSection.trim(),
         publish_date: publishDate,
+        publish_at:
+          effectiveStatus === 'scheduled' ? localDatetimeInputToIso(publishAtLocal) : '',
+        series_id: seriesId.trim(),
+        series_order: seriesOrder.trim() ? Math.max(1, Number(seriesOrder) || 1) : 1,
         content_type: contentType,
         source_method: sourceMethod,
         original_url: originalUrl.trim(),
@@ -447,8 +503,8 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
           (id) => id !== categoryId && id !== (subcategoryId ? Number(subcategoryId) : -1)
         ),
         keywords: keywords.trim(),
-        status: targetStatus,
-        featured,
+        status: effectiveStatus,
+        featured: isAssistantTeacherOnly ? false : featured,
         sort_order: sortOrder.trim() ? Number(sortOrder) : 0,
         embed_status: embedStatus,
         embed_note: inspection?.message || '',
@@ -463,6 +519,9 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
       );
 
       setStatus(res.item.status);
+      setPublishAtLocal(isoToLocalDatetimeInput(res.item.publish_at));
+      setSeriesId(res.item.series_id || '');
+      setSeriesOrder(res.item.series_order ? String(res.item.series_order) : '1');
       setSortOrder(res.item.sort_order ? String(res.item.sort_order) : '');
       setExtraCategoryIds(Array.isArray(res.item.extra_category_ids) ? res.item.extra_category_ids : []);
       setExtraMediaItems(Array.isArray(res.item.extra_media) ? res.item.extra_media : []);
@@ -470,9 +529,13 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
       setFeedback({
         type: 'success',
         text:
-          targetStatus === 'published'
+          res.item.status === 'published'
             ? 'تم نشر الإنتاج بنجاح وأصبح متاحاً للزوار في المنصة.'
-            : 'تم حفظ الإنتاج كمسودة بنجاح.',
+            : res.item.status === 'pending_review'
+              ? 'تم حفظ الإنتاج وإرساله للمراجعة الإدارية بنجاح.'
+              : res.item.status === 'scheduled'
+                ? 'تمت جدولة الإنتاج ليُنشر تلقائياً في الموعد المحدد.'
+                : 'تم حفظ الإنتاج كمسودة بنجاح.',
       });
 
       if (!editId) {
@@ -582,6 +645,16 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
             </button>
           </div>
         </div>
+
+        {isAssistantTeacherOnly && (
+          <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-xs sm:text-sm flex items-start gap-2.5">
+            <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+            <span>
+              حسابك مفعّل بصلاحية <strong>«أستاذ مساعد»</strong>: تُحفظ جميع الأعمال التي ترفعها أو تعدّلها بحالة{' '}
+              <strong>«بانتظار المراجعة»</strong> حتى تتم مراجعتها واعتماد نشرها من طرف إدارة المنصة.
+            </span>
+          </div>
+        )}
 
         {feedback && (
           <div
@@ -1205,6 +1278,41 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
                     className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 tabular-nums"
                   />
                 </div>
+
+                {/* Series / Playlist Assignment */}
+                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-4 rounded-xl border border-blue-100 bg-blue-50/40 p-4">
+                  <div className="sm:col-span-2">
+                    <label className="flex items-center gap-1.5 text-sm font-medium text-slate-800 mb-1.5">
+                      <ListVideo className="w-4 h-4 text-[#1E40AF]" />
+                      <span>إدراج ضمن سلسلة / قائمة تشغيل (اختياري)</span>
+                    </label>
+                    <select
+                      value={seriesId}
+                      onChange={(e) => setSeriesId(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                    >
+                      <option value="">عمل مستقل (خارج السلاسل)</option>
+                      {availableSeries.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-800 mb-1.5">
+                      رقم الحلقة داخل السلسلة
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      disabled={!seriesId}
+                      value={seriesOrder}
+                      onChange={(e) => setSeriesOrder(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 tabular-nums disabled:opacity-50"
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* Thumbnail URL + Presets */}
@@ -1379,71 +1487,124 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
                 </div>
               </div>
 
-              <label className="flex items-center gap-2.5 pt-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={featured}
-                  onChange={(e) => setFeatured(e.target.checked)}
-                  className="w-4 h-4 accent-[#1E40AF] rounded"
-                />
-                <span className="text-sm text-slate-800">
-                  تمييز هذا الإنتاج وإظهاره في قسم «المشاريع المدرسية المتميزة» بالرئيسية
-                </span>
-              </label>
+              {!isAssistantTeacherOnly && (
+                <label className="flex items-center gap-2.5 pt-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={featured}
+                    onChange={(e) => setFeatured(e.target.checked)}
+                    className="w-4 h-4 accent-[#1E40AF] rounded"
+                  />
+                  <span className="text-sm text-slate-800">
+                    تمييز هذا الإنتاج وإظهاره في قسم «المشاريع المدرسية المتميزة» بالرئيسية
+                  </span>
+                </label>
+              )}
+
+              {/* Scheduled Auto-Publishing Controls */}
+              {canSchedule && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <CalendarClock className="w-4 h-4 text-indigo-700" />
+                    <span>جدولة النشر التلقائي (اختياري)</span>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    حدد تاريخاً وساعة مستقبلية ليظهر الإنتاج تلقائياً للزوار بمجرد حلول الموعد دون أي تدخل يدوي.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <input
+                      type="datetime-local"
+                      dir="ltr"
+                      value={publishAtLocal}
+                      onChange={(e) => setPublishAtLocal(e.target.value)}
+                      className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                    />
+                    <button
+                      type="button"
+                      disabled={saving || !publishAtLocal.trim()}
+                      onClick={() => handleSave('scheduled')}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-700 text-white text-xs sm:text-sm font-semibold hover:bg-indigo-800 disabled:opacity-50 cursor-pointer"
+                    >
+                      <CalendarClock className="w-4 h-4" />
+                      <span>حفظ وجدولة النشر التلقائي</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </section>
 
             {/* Action Buttons */}
             <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
-                <ConfirmActionDropdown
-                  variant="primary"
-                  title={status === 'published' ? 'تأكيد تحديث المحتوى' : 'تأكيد نشر الإنتاج'}
-                  message={
-                    status === 'published'
-                      ? `هل تريد حفظ وتحديث بيانات «${title || 'هذا الإنتاج'}» في المنصة؟`
-                      : `هل تريد نشر «${title || 'هذا الإنتاج'}» ليظهر لجميع زوار المنصة؟`
-                  }
-                  confirmLabel={status === 'published' ? 'تأكيد التحديث' : 'نعم، نشر الآن'}
-                  busy={saving}
-                  busyLabel="جاري الحفظ..."
-                  onConfirm={() => handleSave('published')}
-                  renderTrigger={({ onClick }) => (
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={onClick}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1E40AF] text-white text-sm font-medium hover:bg-[#1E3A8A] disabled:opacity-60 cursor-pointer"
-                    >
-                      <Send className="w-4 h-4" />
-                      <span>{status === 'published' ? 'تحديث ونشر التعديلات' : 'نشر الإنتاج الآن'}</span>
-                    </button>
-                  )}
-                />
+                {isAssistantTeacherOnly ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => handleSave('pending_review')}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-amber-600 text-white text-sm font-bold hover:bg-amber-700 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>{saving ? 'جاري الإرسال...' : 'حفظ وإرسال للمراجعة الإدارية'}</span>
+                  </button>
+                ) : (
+                  <>
+                    <ConfirmActionDropdown
+                      variant="primary"
+                      title={status === 'published' ? 'تأكيد تحديث المحتوى' : 'تأكيد نشر الإنتاج'}
+                      message={
+                        status === 'published'
+                          ? `هل تريد حفظ وتحديث بيانات «${title || 'هذا الإنتاج'}» في المنصة؟`
+                          : `هل تريد نشر «${title || 'هذا الإنتاج'}» ليظهر لجميع زوار المنصة؟`
+                      }
+                      confirmLabel={status === 'published' ? 'تأكيد التحديث' : 'نعم، نشر الآن'}
+                      busy={saving}
+                      busyLabel="جاري الحفظ..."
+                      onConfirm={() => handleSave('published')}
+                      renderTrigger={({ onClick }) => (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={onClick}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1E40AF] text-white text-sm font-medium hover:bg-[#1E3A8A] disabled:opacity-60 cursor-pointer"
+                        >
+                          <Send className="w-4 h-4" />
+                          <span>
+                            {status === 'published'
+                              ? 'تحديث ونشر التعديلات'
+                              : status === 'pending_review'
+                                ? 'اعتماد ونشر الآن'
+                                : 'نشر الإنتاج الآن'}
+                          </span>
+                        </button>
+                      )}
+                    />
 
-                <ConfirmActionDropdown
-                  variant="warning"
-                  title="تأكيد الحفظ كمسودة"
-                  message={
-                    status === 'published'
-                      ? `هل تريد إلغاء نشر «${title || 'هذا الإنتاج'}» وتحويله إلى مسودة داخلية؟`
-                      : `هل تريد حفظ «${title || 'هذا الإنتاج'}» كمسودة داخلية؟`
-                  }
-                  confirmLabel="تأكيد الحفظ"
-                  busy={saving}
-                  busyLabel="جاري الحفظ..."
-                  onConfirm={() => handleSave('draft')}
-                  renderTrigger={({ onClick }) => (
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={onClick}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm font-medium hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
-                    >
-                      <Save className="w-4 h-4" />
-                      <span>{status === 'published' ? 'إلغاء النشر وحفظ كمسودة' : 'حفظ كمسودة'}</span>
-                    </button>
-                  )}
-                />
+                    <ConfirmActionDropdown
+                      variant="warning"
+                      title="تأكيد الحفظ كمسودة"
+                      message={
+                        status === 'published'
+                          ? `هل تريد إلغاء نشر «${title || 'هذا الإنتاج'}» وتحويله إلى مسودة داخلية؟`
+                          : `هل تريد حفظ «${title || 'هذا الإنتاج'}» كمسودة داخلية؟`
+                      }
+                      confirmLabel="تأكيد الحفظ"
+                      busy={saving}
+                      busyLabel="جاري الحفظ..."
+                      onConfirm={() => handleSave('draft')}
+                      renderTrigger={({ onClick }) => (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={onClick}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm font-medium hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                        >
+                          <Save className="w-4 h-4" />
+                          <span>{status === 'published' ? 'إلغاء النشر وحفظ كمسودة' : 'حفظ كمسودة'}</span>
+                        </button>
+                      )}
+                    />
+                  </>
+                )}
 
                 <button
                   type="button"
@@ -1455,7 +1616,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
                 </button>
               </div>
 
-              {editId && hasPermission('delete_works') && (
+              {editId && !isAssistantTeacherOnly && hasPermission('delete_works') && (
                 <ConfirmDeleteDropdown
                   title="تأكيد حذف الإنتاج"
                   message={`هل أنت متأكد من حذف «${title || 'هذا الإنتاج'}» نهائياً؟`}
@@ -1488,10 +1649,20 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
                   </span>
                   <span
                     className={`text-xs font-medium ${
-                      status === 'published' ? 'text-emerald-700' : 'text-amber-700'
+                      status === 'published'
+                        ? 'text-emerald-700'
+                        : status === 'scheduled'
+                          ? 'text-blue-700'
+                          : 'text-amber-700'
                     }`}
                   >
-                    {status === 'published' ? 'منشور للزوار' : 'مسودة داخلية'}
+                    {status === 'published'
+                      ? 'منشور للزوار'
+                      : status === 'pending_review'
+                        ? 'بانتظار المراجعة'
+                        : status === 'scheduled'
+                          ? 'مجدول للنشر التلقائي'
+                          : 'مسودة داخلية'}
                   </span>
                 </div>
 

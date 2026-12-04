@@ -4,13 +4,16 @@ import fs from 'node:fs';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { createServer as createViteServer } from 'vite';
+import crypto from 'node:crypto';
 import {
+  buildPublicWorkVisibilitySql,
   db,
   getCategoriesWithCounts,
   getPublicSiteStats,
   getSettings,
   initDatabase,
   mapWorkRow,
+  recordAuditLog,
 } from './server/db.ts';
 import { getSamplePdf, getSampleWav } from './server/samples.ts';
 import {
@@ -18,11 +21,14 @@ import {
   getAdminUserByUsername,
   getEnvAdminUsername,
   hasClaimedAdminUser,
+  hasReqPermission,
   hashPassword,
   inspectExternalMediaUrl,
+  isAssistantTeacherOnly,
   isEnvAdminConfigured,
   parseStoredPermissions,
   requireAdmin,
+  requireAnyPermission,
   requirePermission,
   revokeAdminSession,
   safeTextCompare,
@@ -41,6 +47,12 @@ import {
   ALL_ADMIN_PERMISSIONS,
   SETTING_KEYS,
   VALID_ANNOUNCEMENT_SPEEDS,
+  VALID_CLUBS_PLACEMENTS,
+  VALID_CLUBS_STYLES,
+  VALID_COMMENTS_PLACEMENTS,
+  VALID_COMMENTS_STYLES,
+  VALID_COMPETITIONS_PLACEMENTS,
+  VALID_COMPETITIONS_STYLES,
   VALID_EVENTS_CARD_RADII,
   VALID_EVENTS_CARD_SHADOWS,
   VALID_EVENTS_CARD_THEMES,
@@ -57,12 +69,18 @@ import {
   VALID_RADIO_SCHEDULE_PLACEMENTS,
   VALID_RADIO_SCHEDULE_STYLES,
   VALID_RADIO_THEMES,
+  VALID_SERIES_PLACEMENTS,
+  VALID_SERIES_STYLES,
   VALID_SOCIAL_ICONS,
   VALID_UI_SOUND_PRESETS,
+  doesWorkMatchClub,
   isSafeSocialUrl,
   isSettingEnabled,
+  parseClubsListJson,
+  parseCompetitionsJson,
   parseEventsCalendarJson,
   parseRadioScheduleJson,
+  parseSeriesItemsJson,
 } from './src/lib/settingsDefaults.ts';
 import {
   assemblePublicRadioTracks,
@@ -75,12 +93,17 @@ import {
 import { isSafeBackgroundValue, normalizeBackgroundValue } from './src/lib/themePresets.ts';
 import type {
   AdminUserSummary,
+  AuditLogItem,
+  CompetitionPublicView,
   ContentType,
   ExtraMediaItem,
   HonorRollEntry,
   PublishStatus,
   RadioRequestItem,
+  RadioTickerExtra,
   SourceMethod,
+  TermReportData,
+  WorkCommentItem,
   WorkItem,
 } from './src/types.ts';
 
@@ -99,16 +122,17 @@ const VALID_CONTENT_TYPES: ContentType[] = [
   'project',
 ];
 const VALID_SOURCE_METHODS: SourceMethod[] = ['gdrive', 'direct', 'youtube', 'project_bundle'];
-const VALID_STATUSES: PublishStatus[] = ['published', 'draft'];
+const VALID_STATUSES: PublishStatus[] = ['published', 'draft', 'pending_review', 'scheduled'];
 const CUSTOM_WORK_ORDER_SQL =
   'CASE WHEN w.sort_order > 0 THEN 0 ELSE 1 END ASC, w.sort_order ASC, w.publish_date DESC, w.id DESC';
 
 function queryWorksWithJoins(whereClause: string, params: Array<string | number>, orderBy: string, limit?: number) {
-  const limitSql = typeof limit === 'number' ? `LIMIT ${Math.max(1, Math.min(100, limit))}` : '';
+  const limitSql = typeof limit === 'number' ? `LIMIT ${Math.max(1, Math.min(200, limit))}` : '';
   const sql = `
     SELECT w.*,
            c.name AS category_name,
-           sc.name AS subcategory_name
+           sc.name AS subcategory_name,
+           (SELECT COUNT(*) FROM work_comments wc WHERE wc.work_id = w.id AND wc.status = 'approved') AS comments_count
     FROM work_items w
     LEFT JOIN categories c ON c.id = w.category_id
     LEFT JOIN categories sc ON sc.id = w.subcategory_id
@@ -211,22 +235,23 @@ app.get('/api/samples/:filename', (req, res) => {
 app.get('/api/public/bootstrap', async (_req, res) => {
   const settings = getSettings();
   const categories = getCategoriesWithCounts(true);
+  const vis = buildPublicWorkVisibilitySql('w.');
 
   const latest = queryWorksWithJoins(
-    `WHERE w.status = 'published' AND w.embed_status != 'blocked'`,
-    [],
+    `WHERE ${vis.sql} AND w.embed_status != 'blocked'`,
+    [...vis.params],
     CUSTOM_WORK_ORDER_SQL,
     8
   );
   const mostViewed = queryWorksWithJoins(
-    `WHERE w.status = 'published' AND w.embed_status != 'blocked'`,
-    [],
+    `WHERE ${vis.sql} AND w.embed_status != 'blocked'`,
+    [...vis.params],
     'w.views_count DESC, w.id DESC',
     8
   );
   const featured = queryWorksWithJoins(
-    `WHERE w.status = 'published' AND w.featured = 1 AND w.embed_status != 'blocked'`,
-    [],
+    `WHERE ${vis.sql} AND w.featured = 1 AND w.embed_status != 'blocked'`,
+    [...vis.params],
     CUSTOM_WORK_ORDER_SQL,
     8
   );
@@ -234,8 +259,8 @@ app.get('/api/public/bootstrap', async (_req, res) => {
   const radioFilter = buildCategoryFilterSql(radioIds);
   const radioCorner = radioIds.length
     ? queryWorksWithJoins(
-        `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${radioFilter.sql}`,
-        radioFilter.params,
+        `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND ${radioFilter.sql}`,
+        [...vis.params, ...radioFilter.params],
         CUSTOM_WORK_ORDER_SQL,
         8
       )
@@ -245,8 +270,8 @@ app.get('/api/public/bootstrap', async (_req, res) => {
   const artFilter = buildCategoryFilterSql(artIds);
   const artCorner = artIds.length
     ? queryWorksWithJoins(
-        `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${artFilter.sql}`,
-        artFilter.params,
+        `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND ${artFilter.sql}`,
+        [...vis.params, ...artFilter.params],
         CUSTOM_WORK_ORDER_SQL,
         8
       )
@@ -256,8 +281,8 @@ app.get('/api/public/bootstrap', async (_req, res) => {
   const videoFilter = buildCategoryFilterSql(videoIds);
   const videoCorner = videoIds.length
     ? queryWorksWithJoins(
-        `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${videoFilter.sql}`,
-        videoFilter.params,
+        `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND ${videoFilter.sql}`,
+        [...vis.params, ...videoFilter.params],
         CUSTOM_WORK_ORDER_SQL,
         8
       )
@@ -267,8 +292,8 @@ app.get('/api/public/bootstrap', async (_req, res) => {
   const projectFilter = buildCategoryFilterSql(projectIds);
   const projectCorner = projectIds.length
     ? queryWorksWithJoins(
-        `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${projectFilter.sql}`,
-        projectFilter.params,
+        `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND ${projectFilter.sql}`,
+        [...vis.params, ...projectFilter.params],
         CUSTOM_WORK_ORDER_SQL,
         8
       )
@@ -302,6 +327,7 @@ async function loadPublicRadioPayload() {
   const settings = getSettings();
   const hasExternalSource = parseMultiUrlInput(settings.radio_gdrive_audio_url).length > 0;
   let workTracks: ReturnType<typeof extractRadioTracksFromWorks> = [];
+  const vis = buildPublicWorkVisibilitySql('w.');
 
   if (!hasExternalSource) {
     const categories = getCategoriesWithCounts(true);
@@ -312,14 +338,14 @@ async function loadPublicRadioPayload() {
     if (radioCatIds.length > 0) {
       const radioFilter = buildCategoryFilterSql(radioCatIds);
       works = queryWorksWithJoins(
-        `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${radioFilter.sql}`,
-        radioFilter.params,
+        `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND ${radioFilter.sql}`,
+        [...vis.params, ...radioFilter.params],
         CUSTOM_WORK_ORDER_SQL
       );
     } else {
       works = queryWorksWithJoins(
-        `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND w.content_type = 'audio'`,
-        [],
+        `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND w.content_type = 'audio'`,
+        [...vis.params],
         CUSTOM_WORK_ORDER_SQL
       );
     }
@@ -336,11 +362,54 @@ async function loadPublicRadioPayload() {
     externalTracks,
     workTracks
   );
-  return { settings, tracks, jingles, externalOnly };
+
+  const approvedTickerExtras: RadioTickerExtra[] = [];
+  if (isSettingEnabled(settings.radio_ticker_include_requests)) {
+    const reqRows = db
+      .prepare(
+        `SELECT sender_name, request_type, target_person, message FROM radio_requests WHERE status = 'approved' ORDER BY id DESC LIMIT 8`
+      )
+      .all() as Array<{
+      sender_name: string;
+      request_type: string;
+      target_person: string;
+      message: string;
+    }>;
+    for (const r of reqRows) {
+      const prefix =
+        r.request_type === 'dedication'
+          ? `💌 إهداء من ${r.sender_name}${r.target_person ? ` إلى ${r.target_person}` : ''}:`
+          : `💡 اقتراح إذاعي من ${r.sender_name}:`;
+      approvedTickerExtras.push({ text: `${prefix} ${r.message}`, source: 'request' });
+    }
+  }
+  if (isSettingEnabled(settings.radio_ticker_include_comments) && isSettingEnabled(settings.comments_enabled)) {
+    const commentRows = db
+      .prepare(
+        `SELECT wc.author_name, wc.message, w.title AS work_title
+         FROM work_comments wc
+         JOIN work_items w ON w.id = wc.work_id
+         WHERE wc.status = 'approved' AND ${vis.sql}
+         ORDER BY wc.id DESC LIMIT 8`
+      )
+      .all(...vis.params) as Array<{
+      author_name: string;
+      message: string;
+      work_title: string;
+    }>;
+    for (const c of commentRows) {
+      approvedTickerExtras.push({
+        text: `🌟 تشجيع من ${c.author_name} حول «${c.work_title}»: ${c.message}`,
+        source: 'comment',
+      });
+    }
+  }
+
+  return { settings, tracks, jingles, externalOnly, approvedTickerExtras };
 }
 
 app.get('/api/public/radio', async (_req, res) => {
-  const { settings, tracks, jingles, externalOnly } = await loadPublicRadioPayload();
+  const { settings, tracks, jingles, externalOnly, approvedTickerExtras } = await loadPublicRadioPayload();
   res.json({
     station: {
       name: settings.radio_station_name,
@@ -362,7 +431,10 @@ app.get('/api/public/radio', async (_req, res) => {
       shuffle_enabled: isSettingEnabled(settings.radio_shuffle_enabled),
       show_visualizer: isSettingEnabled(settings.radio_show_visualizer),
       include_video_as_audio: isSettingEnabled(settings.radio_include_video_as_audio),
+      ticker_include_requests: isSettingEnabled(settings.radio_ticker_include_requests),
+      ticker_include_comments: isSettingEnabled(settings.radio_ticker_include_comments),
     },
+    approvedTickerExtras,
     tracks,
     jingles,
     total: tracks.length,
@@ -462,12 +534,14 @@ app.get('/api/public/works', (req, res) => {
   const categoryId = req.query.categoryId ? Number(req.query.categoryId) : null;
   const contentType = typeof req.query.contentType === 'string' ? req.query.contentType.trim() : '';
   const gradeLevel = typeof req.query.gradeLevel === 'string' ? req.query.gradeLevel.trim() : '';
+  const seriesId = typeof req.query.seriesId === 'string' ? req.query.seriesId.trim() : '';
   const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom.trim() : '';
   const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo.trim() : '';
   const sort = typeof req.query.sort === 'string' ? req.query.sort.trim() : 'custom';
 
-  const conditions: string[] = [`w.status = 'published'`, `w.embed_status != 'blocked'`];
-  const params: Array<string | number> = [];
+  const vis = buildPublicWorkVisibilitySql('w.');
+  const conditions: string[] = [vis.sql, `w.embed_status != 'blocked'`];
+  const params: Array<string | number> = [...vis.params];
 
   if (q) {
     conditions.push(`(
@@ -491,6 +565,10 @@ app.get('/api/public/works', (req, res) => {
   if (gradeLevel) {
     conditions.push(`w.grade_level = ?`);
     params.push(gradeLevel);
+  }
+  if (seriesId) {
+    conditions.push(`w.series_id = ?`);
+    params.push(seriesId);
   }
   if (dateFrom) {
     conditions.push(`w.publish_date >= ?`);
@@ -517,9 +595,11 @@ app.get('/api/public/works/:id', (req, res) => {
     res.status(400).json({ error: 'معرف الإنتاج غير صالح.' });
     return;
   }
+  const settings = getSettings();
+  const vis = buildPublicWorkVisibilitySql('w.');
   const items = queryWorksWithJoins(
-    `WHERE w.id = ? AND w.status = 'published' AND w.embed_status != 'blocked'`,
-    [id],
+    `WHERE w.id = ? AND ${vis.sql} AND w.embed_status != 'blocked'`,
+    [id, ...vis.params],
     'w.id DESC',
     1
   );
@@ -531,12 +611,255 @@ app.get('/api/public/works/:id', (req, res) => {
   const relIds = [item.category_id, ...(item.subcategory_id ? [item.subcategory_id] : []), ...item.extra_category_ids];
   const relFilter = buildCategoryFilterSql(relIds);
   const related = queryWorksWithJoins(
-    `WHERE w.id != ? AND w.status = 'published' AND w.embed_status != 'blocked' AND ${relFilter.sql}`,
-    [item.id, ...relFilter.params],
+    `WHERE w.id != ? AND ${vis.sql} AND w.embed_status != 'blocked' AND ${relFilter.sql}`,
+    [item.id, ...vis.params, ...relFilter.params],
     'w.views_count DESC, w.publish_date DESC',
     4
   );
-  res.json({ item, related });
+
+  const commentLimitRaw = Number(settings.comments_limit);
+  const commentLimit = Number.isFinite(commentLimitRaw)
+    ? Math.max(1, Math.min(50, Math.floor(commentLimitRaw)))
+    : 20;
+  const comments = isSettingEnabled(settings.comments_enabled)
+    ? (db
+        .prepare(
+          `SELECT id, work_id, author_name, author_role, message, status, admin_note, created_at
+           FROM work_comments WHERE work_id = ? AND status = 'approved' ORDER BY id DESC LIMIT ?`
+        )
+        .all(item.id, commentLimit) as unknown as WorkCommentItem[])
+    : [];
+
+  let seriesInfo: ReturnType<typeof parseSeriesItemsJson>[number] | null = null;
+  let seriesWorks: WorkItem[] = [];
+  if (item.series_id && isSettingEnabled(settings.series_enabled)) {
+    const allSeries = parseSeriesItemsJson(settings.series_items_json);
+    const found = allSeries.find((s) => s.id === item.series_id && s.enabled);
+    if (found) {
+      seriesInfo = found;
+      seriesWorks = queryWorksWithJoins(
+        `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND w.series_id = ?`,
+        [...vis.params, item.series_id],
+        'w.series_order ASC, w.id ASC'
+      );
+    }
+  }
+
+  const matchingClubs = isSettingEnabled(settings.clubs_enabled)
+    ? parseClubsListJson(settings.clubs_list_json).filter((c) => c.enabled && doesWorkMatchClub(item, c))
+    : [];
+
+  res.json({ item, related, comments, seriesInfo, seriesWorks, matchingClubs });
+});
+
+app.post('/api/public/works/:id/comments', (req, res) => {
+  const settings = getSettings();
+  if (!isSettingEnabled(settings.comments_enabled)) {
+    res.status(403).json({ error: 'تم تعطيل التعليقات التشجيعية حالياً من إعدادات المنصة.' });
+    return;
+  }
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'معرف الإنتاج غير صالح.' });
+    return;
+  }
+  const vis = buildPublicWorkVisibilitySql('');
+  const exists = db
+    .prepare(`SELECT id FROM work_items WHERE id = ? AND ${vis.sql}`)
+    .get(id, ...vis.params) as { id: number } | undefined;
+  if (!exists) {
+    res.status(404).json({ error: 'الإنتاج المطلوب غير موجود أو غير منشور حالياً.' });
+    return;
+  }
+
+  const authorName = typeof req.body?.author_name === 'string' ? req.body.author_name.trim().slice(0, 80) : '';
+  const authorRole = typeof req.body?.author_role === 'string' ? req.body.author_role.trim().slice(0, 60) : '';
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 450) : '';
+
+  if (authorName.length < 2) {
+    res.status(400).json({ error: 'يرجى كتابة الاسم (حرفان على الأقل).' });
+    return;
+  }
+  if (message.length < 3) {
+    res.status(400).json({ error: 'يرجى كتابة العبارة التشجيعية (3 أحرف على الأقل).' });
+    return;
+  }
+
+  const result = db
+    .prepare(
+      `INSERT INTO work_comments (work_id, author_name, author_role, message, status)
+       VALUES (?, ?, ?, ?, 'pending')`
+    )
+    .run(id, authorName, authorRole, message);
+
+  res.status(201).json({
+    ok: true,
+    id: Number(result.lastInsertRowid),
+    message: 'تم إرسال رسالتك التشجيعية بنجاح، وستظهر مباشرة بعد مراجعتها واعتمادها من الإدارة.',
+  });
+});
+
+app.get('/api/public/series', (_req, res) => {
+  const settings = getSettings();
+  if (!isSettingEnabled(settings.series_enabled)) {
+    res.json({ enabled: false, items: [] });
+    return;
+  }
+  const seriesList = parseSeriesItemsJson(settings.series_items_json).filter((s) => s.enabled);
+  const vis = buildPublicWorkVisibilitySql('w.');
+  const allWorks = queryWorksWithJoins(
+    `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND w.series_id != ''`,
+    [...vis.params],
+    'w.series_order ASC, w.id ASC'
+  );
+  const items = seriesList.map((series) => ({
+    ...series,
+    works: allWorks.filter((w) => w.series_id === series.id),
+  }));
+  res.json({ enabled: true, items });
+});
+
+app.get('/api/public/clubs', (_req, res) => {
+  const settings = getSettings();
+  if (!isSettingEnabled(settings.clubs_enabled)) {
+    res.json({ enabled: false, items: [] });
+    return;
+  }
+  const clubs = parseClubsListJson(settings.clubs_list_json).filter((c) => c.enabled);
+  const vis = buildPublicWorkVisibilitySql('w.');
+  const allWorks = queryWorksWithJoins(
+    `WHERE ${vis.sql} AND w.embed_status != 'blocked'`,
+    [...vis.params],
+    CUSTOM_WORK_ORDER_SQL
+  );
+  const items = clubs.map((club) => ({
+    ...club,
+    works: allWorks.filter((w) => doesWorkMatchClub(w, club)),
+  }));
+  res.json({ enabled: true, items });
+});
+
+app.get('/api/public/competitions', (req, res) => {
+  const settings = getSettings();
+  if (!isSettingEnabled(settings.competitions_enabled)) {
+    res.json({ enabled: false, items: [] });
+    return;
+  }
+  const voterIdRaw = typeof req.query.voterId === 'string' ? req.query.voterId.trim().slice(0, 80) : '';
+  const voterHash = voterIdRaw
+    ? crypto.createHash('sha256').update(voterIdRaw).digest('hex').slice(0, 48)
+    : '';
+  const competitions = parseCompetitionsJson(settings.competitions_json).filter((c) => c.enabled);
+  const vis = buildPublicWorkVisibilitySql('w.');
+  const allWorks = queryWorksWithJoins(
+    `WHERE ${vis.sql} AND w.embed_status != 'blocked'`,
+    [...vis.params],
+    CUSTOM_WORK_ORDER_SQL
+  );
+  const workById = new Map<number, WorkItem>(allWorks.map((w) => [w.id, w]));
+
+  const voteCountsRows = db
+    .prepare(`SELECT competition_id, work_id, COUNT(*) AS cnt FROM competition_votes GROUP BY competition_id, work_id`)
+    .all() as Array<{ competition_id: string; work_id: number; cnt: number }>;
+
+  const votesMap = new Map<string, Map<number, number>>();
+  for (const r of voteCountsRows) {
+    let compMap = votesMap.get(r.competition_id);
+    if (!compMap) {
+      compMap = new Map<number, number>();
+      votesMap.set(r.competition_id, compMap);
+    }
+    compMap.set(Number(r.work_id), Number(r.cnt));
+  }
+
+  const userVotes = new Map<string, number>();
+  if (voterHash) {
+    const uRows = db
+      .prepare(`SELECT competition_id, work_id FROM competition_votes WHERE voter_hash = ?`)
+      .all(voterHash) as Array<{ competition_id: string; work_id: number }>;
+    for (const ur of uRows) userVotes.set(ur.competition_id, Number(ur.work_id));
+  }
+
+  const items: CompetitionPublicView[] = competitions.map((comp) => {
+    const compVotes = votesMap.get(comp.id);
+    const nominees = comp.work_ids
+      .map((wid) => workById.get(wid))
+      .filter((w): w is WorkItem => Boolean(w))
+      .map((work) => ({
+        work,
+        votes: compVotes?.get(work.id) || 0,
+      }))
+      .sort((a, b) => b.votes - a.votes || a.work.id - b.work.id);
+
+    const totalVotes = nominees.reduce((sum, n) => sum + n.votes, 0);
+    return {
+      ...comp,
+      total_votes: totalVotes,
+      user_voted_work_id: userVotes.get(comp.id) ?? null,
+      nominees,
+    };
+  });
+
+  res.json({ enabled: true, items });
+});
+
+app.post('/api/public/competitions/:id/vote', (req, res) => {
+  const settings = getSettings();
+  if (!isSettingEnabled(settings.competitions_enabled) || !isSettingEnabled(settings.competitions_allow_voting)) {
+    res.status(403).json({ error: 'التصويت التفاعلي مغلق حالياً من الإعدادات.' });
+    return;
+  }
+  const competitionId = String(req.params.id || '').trim().slice(0, 60);
+  const workId = Number(req.body?.work_id);
+  const clientVisitorId =
+    typeof req.body?.voter_id === 'string' ? req.body.voter_id.trim().slice(0, 80) : '';
+
+  if (!competitionId || !Number.isInteger(workId) || workId <= 0) {
+    res.status(400).json({ error: 'بيانات التصويت غير صالحة.' });
+    return;
+  }
+
+  const competitions = parseCompetitionsJson(settings.competitions_json);
+  const comp = competitions.find((c) => c.id === competitionId && c.enabled);
+  if (!comp) {
+    res.status(404).json({ error: 'المسابقة غير موجودة أو غير مفعلة.' });
+    return;
+  }
+  if (comp.status !== 'active') {
+    res.status(400).json({ error: 'هذه المسابقة ليست مفتوحة للتصويت حالياً.' });
+    return;
+  }
+  if (!comp.work_ids.includes(workId)) {
+    res.status(400).json({ error: 'الإنتاج المحدد غير مرشح ضمن هذه المسابقة.' });
+    return;
+  }
+
+  const voterSeed =
+    clientVisitorId || `${req.ip || 'anon'}::${String(req.headers['user-agent'] || '').slice(0, 80)}`;
+  const voterHash = crypto.createHash('sha256').update(voterSeed).digest('hex').slice(0, 48);
+
+  const existing = db
+    .prepare(`SELECT id, work_id FROM competition_votes WHERE competition_id = ? AND voter_hash = ?`)
+    .get(competitionId, voterHash) as { id: number; work_id: number } | undefined;
+
+  if (existing) {
+    res.status(409).json({
+      error: 'تم تسجيل تصويتك مسبقاً في هذه المسابقة من نفس المتصفح.',
+      voted_work_id: Number(existing.work_id),
+    });
+    return;
+  }
+
+  db.prepare(
+    `INSERT INTO competition_votes (competition_id, work_id, voter_hash) VALUES (?, ?, ?)`
+  ).run(competitionId, workId, voterHash);
+
+  res.status(201).json({
+    ok: true,
+    competition_id: competitionId,
+    voted_work_id: workId,
+    message: 'تم تسجيل صوتك التشجيعي بنجاح! شكراً لمشاركتك.',
+  });
 });
 
 app.post('/api/public/works/:id/view', (req, res) => {
@@ -545,9 +868,10 @@ app.post('/api/public/works/:id/view', (req, res) => {
     res.status(400).json({ error: 'Invalid ID' });
     return;
   }
+  const vis = buildPublicWorkVisibilitySql('');
   const result = db
-    .prepare(`UPDATE work_items SET views_count = views_count + 1 WHERE id = ? AND status = 'published'`)
-    .run(id);
+    .prepare(`UPDATE work_items SET views_count = views_count + 1 WHERE id = ? AND ${vis.sql}`)
+    .run(id, ...vis.params);
   const row = db
     .prepare('SELECT views_count FROM work_items WHERE id = ?')
     .get(id) as { views_count: number } | undefined;
@@ -560,9 +884,10 @@ app.post('/api/public/works/:id/like', (req, res) => {
     res.status(400).json({ error: 'معرف الإنتاج غير صالح.' });
     return;
   }
+  const vis = buildPublicWorkVisibilitySql('');
   const result = db
-    .prepare(`UPDATE work_items SET likes_count = likes_count + 1 WHERE id = ? AND status = 'published'`)
-    .run(id);
+    .prepare(`UPDATE work_items SET likes_count = likes_count + 1 WHERE id = ? AND ${vis.sql}`)
+    .run(id, ...vis.params);
   const row = db
     .prepare('SELECT likes_count FROM work_items WHERE id = ?')
     .get(id) as { likes_count: number } | undefined;
@@ -581,9 +906,10 @@ app.get('/api/public/students', (req, res) => {
   const limit = Number.isFinite(limitRaw) ? Math.max(3, Math.min(24, Math.floor(limitRaw))) : 6;
   const studentNameQuery = typeof req.query.name === 'string' ? req.query.name.trim() : '';
 
+  const vis = buildPublicWorkVisibilitySql('w.');
   const allWorks = queryWorksWithJoins(
-    `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND TRIM(w.student_name) != ''`,
-    [],
+    `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND TRIM(w.student_name) != ''`,
+    [...vis.params],
     'w.publish_date DESC, w.id DESC'
   );
 
@@ -939,7 +1265,11 @@ app.post('/api/auth/change-password', requireAdmin, (req: AdminRequest, res) => 
 });
 
 // ---------- Protected Admin Endpoints ----------
-app.get('/api/admin/stats', requireAdmin, (_req, res) => {
+app.get('/api/admin/stats', requireAdmin, (req: AdminRequest, res) => {
+  const assistantOnly = isAssistantTeacherOnly(req);
+  const whereOwn = assistantOnly ? `WHERE created_by = ?` : '';
+  const ownParams = assistantOnly ? [req.adminUsername || ''] : [];
+
   const counts = db
     .prepare(`
       SELECT
@@ -952,12 +1282,22 @@ app.get('/api/admin/stats', requireAdmin, (_req, res) => {
         SUM(CASE WHEN content_type = 'presentation' THEN 1 ELSE 0 END) AS total_presentations,
         SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END) AS published_count,
         SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS draft_count,
-        COALESCE(SUM(views_count), 0) AS total_views
+        SUM(CASE WHEN status = 'pending_review' THEN 1 ELSE 0 END) AS pending_review_count,
+        SUM(CASE WHEN status = 'scheduled' THEN 1 ELSE 0 END) AS scheduled_count,
+        COALESCE(SUM(views_count), 0) AS total_views,
+        COALESCE(SUM(likes_count), 0) AS total_likes
       FROM work_items
+      ${whereOwn}
     `)
-    .get() as Record<string, number>;
+    .get(...ownParams) as Record<string, number>;
 
-  const latestItems = queryWorksWithJoins('', [], 'w.created_at DESC, w.id DESC', 6);
+  const pendingCommentsRow = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM work_comments WHERE status = 'pending'`)
+    .get() as { cnt: number };
+
+  const latestItems = assistantOnly
+    ? queryWorksWithJoins('WHERE w.created_by = ?', [req.adminUsername || ''], 'w.created_at DESC, w.id DESC', 6)
+    : queryWorksWithJoins('', [], 'w.created_at DESC, w.id DESC', 6);
   const siteStats = getPublicSiteStats();
 
   res.json({
@@ -970,7 +1310,11 @@ app.get('/api/admin/stats', requireAdmin, (_req, res) => {
     total_presentations: Number(counts.total_presentations || 0),
     published_count: Number(counts.published_count || 0),
     draft_count: Number(counts.draft_count || 0),
+    pending_review_count: Number(counts.pending_review_count || 0),
+    scheduled_count: Number(counts.scheduled_count || 0),
+    pending_comments_count: Number(pendingCommentsRow?.cnt || 0),
     total_views: Number(counts.total_views || 0),
+    total_likes: Number(counts.total_likes || 0),
     total_site_visits: siteStats.total_site_visits,
     today_site_visits: siteStats.today_site_visits,
     unique_visitors: siteStats.unique_visitors,
@@ -978,9 +1322,16 @@ app.get('/api/admin/stats', requireAdmin, (_req, res) => {
   });
 });
 
-app.post('/api/admin/stats/reset', requirePermission('manage_settings'), (_req, res) => {
+app.post('/api/admin/stats/reset', requirePermission('manage_settings'), (req: AdminRequest, res) => {
   db.prepare('DELETE FROM platform_visits').run();
   db.prepare('UPDATE work_items SET views_count = 0').run();
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'reset_stats',
+    entityType: 'system',
+    entityTitle: 'إحصائيات الزوار والمشاهدات',
+  });
   res.json({ ok: true });
 });
 
@@ -1008,7 +1359,7 @@ app.get('/api/admin/users', requirePermission('manage_users'), (_req, res) => {
   res.json({ users: listAdminUserSummaries(), envManaged: isEnvAdminConfigured() });
 });
 
-app.post('/api/admin/users', requirePermission('manage_users'), (req, res) => {
+app.post('/api/admin/users', requirePermission('manage_users'), (req: AdminRequest, res) => {
   if (isEnvAdminConfigured()) {
     res.status(400).json({ error: 'إدارة المستخدمين غير متاحة عند ضبط الحساب عبر متغيرات البيئة.' });
     return;
@@ -1038,10 +1389,20 @@ app.post('/api/admin/users', requirePermission('manage_users'), (req, res) => {
   }
 
   const hash = hashPassword(password);
-  db.prepare(
+  const result = db.prepare(
     `INSERT INTO admin_users (username, password_hash, display_name, permissions_json, is_active, is_primary)
      VALUES (?, ?, ?, ?, ?, 0)`
   ).run(username, hash, displayName || username, JSON.stringify(permissions), isActive ? 1 : 0);
+
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'create',
+    entityType: 'user',
+    entityId: Number(result.lastInsertRowid),
+    entityTitle: displayName || username,
+    details: `الصلاحيات: ${permissions.join(', ')}`,
+  });
 
   res.status(201).json({ users: listAdminUserSummaries() });
 });
@@ -1114,6 +1475,16 @@ app.put('/api/admin/users/:id', requirePermission('manage_users'), (req: AdminRe
     db.prepare('DELETE FROM admin_sessions WHERE username = ?').run(existing.username);
   }
 
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'update',
+    entityType: 'user',
+    entityId: id,
+    entityTitle: nextDisplayName || existing.username,
+    details: nextActive ? `الصلاحيات: ${nextPermissions.join(', ')}` : 'تم تعطيل الحساب',
+  });
+
   res.json({ users: listAdminUserSummaries() });
 });
 
@@ -1146,10 +1517,18 @@ app.delete('/api/admin/users/:id', requirePermission('manage_users'), (req: Admi
 
   db.prepare('DELETE FROM admin_sessions WHERE username = ?').run(existing.username);
   db.prepare('DELETE FROM admin_users WHERE id = ?').run(id);
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'delete',
+    entityType: 'user',
+    entityId: id,
+    entityTitle: existing.username,
+  });
   res.json({ users: listAdminUserSummaries() });
 });
 
-app.get('/api/admin/works', requirePermission('manage_works'), (req, res) => {
+app.get('/api/admin/works', requireAnyPermission(['manage_works', 'submit_pending_works']), (req: AdminRequest, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   const categoryId = req.query.categoryId ? Number(req.query.categoryId) : null;
   const contentType = typeof req.query.contentType === 'string' ? req.query.contentType.trim() : '';
@@ -1158,6 +1537,11 @@ app.get('/api/admin/works', requirePermission('manage_works'), (req, res) => {
 
   const conditions: string[] = [];
   const params: Array<string | number> = [];
+
+  if (isAssistantTeacherOnly(req)) {
+    conditions.push(`w.created_by = ?`);
+    params.push(req.adminUsername || '');
+  }
 
   if (q) {
     conditions.push(`(w.title LIKE ? OR w.student_name LIKE ? OR w.keywords LIKE ?)`);
@@ -1187,7 +1571,7 @@ app.get('/api/admin/works', requirePermission('manage_works'), (req, res) => {
   res.json({ items });
 });
 
-app.get('/api/admin/works/:id', requirePermission('manage_works'), (req, res) => {
+app.get('/api/admin/works/:id', requireAnyPermission(['manage_works', 'submit_pending_works']), (req: AdminRequest, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: 'معرف غير صالح.' });
@@ -1198,10 +1582,15 @@ app.get('/api/admin/works/:id', requirePermission('manage_works'), (req, res) =>
     res.status(404).json({ error: 'المحتوى غير موجود.' });
     return;
   }
-  res.json({ item: items[0] });
+  const item = items[0];
+  if (isAssistantTeacherOnly(req) && item.created_by !== req.adminUsername) {
+    res.status(403).json({ error: 'لا يمكنك تعديل محتوى لم تقم برفعه.' });
+    return;
+  }
+  res.json({ item });
 });
 
-app.post('/api/admin/inspect-link', requirePermission('manage_works'), async (req, res) => {
+app.post('/api/admin/inspect-link', requireAnyPermission(['manage_works', 'submit_pending_works']), async (req, res) => {
   const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
   const preferredMethod = VALID_SOURCE_METHODS.includes(req.body?.source_method)
     ? (req.body.source_method as SourceMethod)
@@ -1325,6 +1714,25 @@ function sanitizeWorkPayload(body: Record<string, unknown>) {
   const status: PublishStatus = VALID_STATUSES.includes(body.status as PublishStatus)
     ? (body.status as PublishStatus)
     : 'draft';
+
+  let publishAt = '';
+  const rawPublishAt = typeof body.publish_at === 'string' ? body.publish_at.trim() : '';
+  if (rawPublishAt) {
+    const dt = new Date(rawPublishAt);
+    if (Number.isNaN(dt.getTime())) {
+      return { error: 'تاريخ ووقت النشر المجدول غير صالح.' } as const;
+    }
+    publishAt = dt.toISOString();
+  }
+  if (status === 'scheduled' && !publishAt) {
+    return { error: 'يرجى تحديد تاريخ وساعة مستقبلية عند اختيار النشر المجدول.' } as const;
+  }
+
+  const seriesId = typeof body.series_id === 'string' ? body.series_id.trim().slice(0, 60) : '';
+  const rawSeriesOrder = Number(body.series_order);
+  const seriesOrder =
+    Number.isFinite(rawSeriesOrder) && rawSeriesOrder >= 1 ? Math.floor(rawSeriesOrder) : 1;
+
   const featured = body.featured ? 1 : 0;
   const embedStatus =
     body.embed_status === 'warning' || body.embed_status === 'blocked' ? body.embed_status : 'ok';
@@ -1347,6 +1755,9 @@ function sanitizeWorkPayload(body: Record<string, unknown>) {
       grade_level: gradeLevel,
       class_section: classSection,
       publish_date: publishDate,
+      publish_at: publishAt,
+      series_id: seriesId,
+      series_order: seriesOrder,
       content_type: contentType,
       source_method: sourceMethod,
       original_url: originalUrl,
@@ -1369,7 +1780,7 @@ function sanitizeWorkPayload(body: Record<string, unknown>) {
   } as const;
 }
 
-app.put('/api/admin/works/reorder', requirePermission('manage_works'), (req, res) => {
+app.put('/api/admin/works/reorder', requirePermission('manage_works'), (req: AdminRequest, res) => {
   const orders = Array.isArray(req.body?.orders) ? req.body.orders : null;
   if (!orders || orders.length === 0) {
     res.status(400).json({ error: 'بيانات الترتيب غير صالحة.' });
@@ -1404,10 +1815,17 @@ app.put('/api/admin/works/reorder', requirePermission('manage_works'), (req, res
     return;
   }
 
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'reorder',
+    entityType: 'work',
+    entityTitle: `إعادة ترتيب ${validEntries.length} مواد`,
+  });
   res.json({ ok: true });
 });
 
-app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req, res) => {
+app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req: AdminRequest, res) => {
   const rawItems = Array.isArray(req.body?.items) ? req.body.items : null;
   if (!rawItems || rawItems.length === 0) {
     res.status(400).json({ error: 'يرجى إرسال قائمة مشاريع صالحة للاستيراد.' });
@@ -1432,14 +1850,15 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req, res) 
     .prepare('SELECT COALESCE(MAX(sort_order), 0) as m FROM work_items')
     .get() as { m: number };
   let nextOrder = Number(maxOrderRow?.m || 0) + 1;
+  const actor = req.adminUsername || 'admin';
 
   const insertStmt = db.prepare(`
     INSERT INTO work_items (
-      title, description, student_name, grade_level, class_section, publish_date,
+      title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
       content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
       thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
-      status, featured, embed_status, embed_note, sort_order, is_sample
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+      status, featured, embed_status, embed_note, sort_order, created_by, approved_by, is_sample
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
   `);
 
   try {
@@ -1448,6 +1867,7 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req, res) 
       if (!('data' in entry)) continue;
       const d = entry.data;
       const effectiveOrder = d.sort_order > 0 ? d.sort_order : nextOrder++;
+      const approvedBy = d.status === 'published' || d.status === 'scheduled' ? actor : '';
       insertStmt.run(
         d.title,
         d.description,
@@ -1455,6 +1875,9 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req, res) 
         d.grade_level,
         d.class_section,
         d.publish_date,
+        d.publish_at,
+        d.series_id,
+        d.series_order,
         d.content_type,
         d.source_method,
         d.original_url,
@@ -1472,7 +1895,9 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req, res) 
         d.featured,
         d.embed_status,
         d.embed_note,
-        effectiveOrder
+        effectiveOrder,
+        actor,
+        approvedBy
       );
     }
     db.exec('COMMIT');
@@ -1486,16 +1911,31 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req, res) 
     return;
   }
 
+  recordAuditLog({
+    actorUsername: actor,
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'bulk_import',
+    entityType: 'work',
+    entityTitle: `استيراد جماعي (${prepared.length} مادة)`,
+  });
+
   res.status(201).json({ inserted: prepared.length });
 });
 
-app.post('/api/admin/works', requirePermission('manage_works'), (req, res) => {
+app.post('/api/admin/works', requireAnyPermission(['manage_works', 'submit_pending_works']), (req: AdminRequest, res) => {
   const parsed = sanitizeWorkPayload((req.body || {}) as Record<string, unknown>);
   if ('error' in parsed) {
     res.status(400).json({ error: parsed.error });
     return;
   }
   const d = parsed.data;
+  const assistantOnly = isAssistantTeacherOnly(req);
+  const actor = req.adminUsername || 'admin';
+  const finalStatus: PublishStatus = assistantOnly ? 'pending_review' : d.status;
+  const finalFeatured = assistantOnly ? 0 : d.featured;
+  const finalPublishAt = assistantOnly ? '' : d.publish_at;
+  const approvedBy = !assistantOnly && (finalStatus === 'published' || finalStatus === 'scheduled') ? actor : '';
+
   const maxOrderRow = db
     .prepare('SELECT COALESCE(MAX(sort_order), 0) as m FROM work_items')
     .get() as { m: number };
@@ -1504,11 +1944,11 @@ app.post('/api/admin/works', requirePermission('manage_works'), (req, res) => {
   const result = db
     .prepare(`
       INSERT INTO work_items (
-        title, description, student_name, grade_level, class_section, publish_date,
+        title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
         content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
         thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
-        status, featured, embed_status, embed_note, sort_order, is_sample
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        status, featured, embed_status, embed_note, sort_order, created_by, approved_by, is_sample
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
     `)
     .run(
       d.title,
@@ -1517,6 +1957,9 @@ app.post('/api/admin/works', requirePermission('manage_works'), (req, res) => {
       d.grade_level,
       d.class_section,
       d.publish_date,
+      finalPublishAt,
+      d.series_id,
+      d.series_order,
       d.content_type,
       d.source_method,
       d.original_url,
@@ -1530,37 +1973,75 @@ app.post('/api/admin/works', requirePermission('manage_works'), (req, res) => {
       d.subcategory_id,
       d.extra_category_ids,
       d.keywords,
-      d.status,
-      d.featured,
+      finalStatus,
+      finalFeatured,
       d.embed_status,
       d.embed_note,
-      effectiveOrder
+      effectiveOrder,
+      actor,
+      approvedBy
     );
 
-  const created = queryWorksWithJoins('WHERE w.id = ?', [Number(result.lastInsertRowid)], 'w.id DESC', 1)[0];
+  const newId = Number(result.lastInsertRowid);
+  const created = queryWorksWithJoins('WHERE w.id = ?', [newId], 'w.id DESC', 1)[0];
+  recordAuditLog({
+    actorUsername: actor,
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'create',
+    entityType: 'work',
+    entityId: newId,
+    entityTitle: d.title,
+    details: assistantOnly ? 'رفع بواسطة أستاذ مساعد (بانتظار المراجعة)' : `الحالة: ${finalStatus}`,
+  });
   res.status(201).json({ item: created });
 });
 
-app.put('/api/admin/works/:id', requirePermission('manage_works'), (req, res) => {
+app.put('/api/admin/works/:id', requireAnyPermission(['manage_works', 'submit_pending_works']), (req: AdminRequest, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: 'معرف غير صالح.' });
     return;
   }
+  const existing = db
+    .prepare('SELECT id, created_by, approved_by FROM work_items WHERE id = ?')
+    .get(id) as { id: number; created_by: string; approved_by: string } | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'المحتوى غير موجود.' });
+    return;
+  }
+
+  const assistantOnly = isAssistantTeacherOnly(req);
+  const actor = req.adminUsername || 'admin';
+  if (assistantOnly && existing.created_by !== actor) {
+    res.status(403).json({ error: 'لا يمكنك تعديل محتوى لم تقم برفعه.' });
+    return;
+  }
+
   const parsed = sanitizeWorkPayload((req.body || {}) as Record<string, unknown>);
   if ('error' in parsed) {
     res.status(400).json({ error: parsed.error });
     return;
   }
   const d = parsed.data;
-  const result = db
-    .prepare(`
+  const finalStatus: PublishStatus = assistantOnly ? 'pending_review' : d.status;
+  const finalFeatured = assistantOnly ? 0 : d.featured;
+  const finalPublishAt = assistantOnly ? '' : d.publish_at;
+  const nextCreatedBy = existing.created_by || actor;
+  const nextApprovedBy =
+    !assistantOnly && (finalStatus === 'published' || finalStatus === 'scheduled')
+      ? existing.approved_by || actor
+      : assistantOnly
+        ? ''
+        : existing.approved_by;
+
+  db.prepare(`
       UPDATE work_items SET
         title = ?, description = ?, student_name = ?, grade_level = ?, class_section = ?,
-        publish_date = ?, content_type = ?, source_method = ?, original_url = ?,
+        publish_date = ?, publish_at = ?, series_id = ?, series_order = ?,
+        content_type = ?, source_method = ?, original_url = ?,
         embed_url = ?, media_mime = ?, intro_audio_url = ?, thumbnail_url = ?, gallery_urls = ?, extra_media = ?,
         category_id = ?, subcategory_id = ?, extra_category_ids = ?, keywords = ?, status = ?, featured = ?,
-        embed_status = ?, embed_note = ?, sort_order = ?, updated_at = datetime('now')
+        embed_status = ?, embed_note = ?, sort_order = ?, created_by = ?, approved_by = ?, updated_at = datetime('now')
       WHERE id = ?
     `)
     .run(
@@ -1570,6 +2051,9 @@ app.put('/api/admin/works/:id', requirePermission('manage_works'), (req, res) =>
       d.grade_level,
       d.class_section,
       d.publish_date,
+      finalPublishAt,
+      d.series_id,
+      d.series_order,
       d.content_type,
       d.source_method,
       d.original_url,
@@ -1583,56 +2067,137 @@ app.put('/api/admin/works/:id', requirePermission('manage_works'), (req, res) =>
       d.subcategory_id,
       d.extra_category_ids,
       d.keywords,
-      d.status,
-      d.featured,
+      finalStatus,
+      finalFeatured,
       d.embed_status,
       d.embed_note,
       d.sort_order,
+      nextCreatedBy,
+      nextApprovedBy,
       id
     );
 
-  if (result.changes === 0) {
-    res.status(404).json({ error: 'المحتوى غير موجود.' });
-    return;
-  }
   const updated = queryWorksWithJoins('WHERE w.id = ?', [id], 'w.id DESC', 1)[0];
+  recordAuditLog({
+    actorUsername: actor,
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'update',
+    entityType: 'work',
+    entityId: id,
+    entityTitle: d.title,
+    details: `الحالة: ${finalStatus}`,
+  });
   res.json({ item: updated });
 });
 
-app.patch('/api/admin/works/:id/status', requirePermission('manage_works'), (req, res) => {
+app.post('/api/admin/works/:id/approve', requirePermission('manage_works'), (req: AdminRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'معرف غير صالح.' });
+    return;
+  }
+  const existing = db
+    .prepare('SELECT id, title, publish_at FROM work_items WHERE id = ?')
+    .get(id) as { id: number; title: string; publish_at: string } | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'المحتوى غير موجود.' });
+    return;
+  }
+
+  const rawPublishAt = typeof req.body?.publish_at === 'string' ? req.body.publish_at.trim() : '';
+  let nextStatus: PublishStatus = 'published';
+  let nextPublishAt = '';
+  if (rawPublishAt) {
+    const dt = new Date(rawPublishAt);
+    if (!Number.isNaN(dt.getTime()) && dt.getTime() > Date.now()) {
+      nextStatus = 'scheduled';
+      nextPublishAt = dt.toISOString();
+    }
+  }
+
+  const actor = req.adminUsername || 'admin';
+  db.prepare(
+    `UPDATE work_items SET status = ?, publish_at = ?, approved_by = ?, updated_at = datetime('now') WHERE id = ?`
+  ).run(nextStatus, nextPublishAt, actor, id);
+
+  const updated = queryWorksWithJoins('WHERE w.id = ?', [id], 'w.id DESC', 1)[0];
+  recordAuditLog({
+    actorUsername: actor,
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'approve',
+    entityType: 'work',
+    entityId: id,
+    entityTitle: existing.title,
+    details: nextStatus === 'scheduled' ? `مجدول للنشر في ${nextPublishAt}` : 'تم الاعتماد والنشر الفوري',
+  });
+  res.json({ item: updated });
+});
+
+app.patch('/api/admin/works/:id/status', requirePermission('manage_works'), (req: AdminRequest, res) => {
   const id = Number(req.params.id);
   const status = req.body?.status;
   if (!Number.isInteger(id) || id <= 0 || !VALID_STATUSES.includes(status)) {
     res.status(400).json({ error: 'بيانات الحالة غير صالحة.' });
     return;
   }
-  const result = db
-    .prepare(`UPDATE work_items SET status = ?, updated_at = datetime('now') WHERE id = ?`)
-    .run(status, id);
-  if (result.changes === 0) {
+  const existing = db.prepare('SELECT id, title, approved_by FROM work_items WHERE id = ?').get(id) as
+    | { id: number; title: string; approved_by: string }
+    | undefined;
+  if (!existing) {
     res.status(404).json({ error: 'المحتوى غير موجود.' });
     return;
   }
+  const actor = req.adminUsername || 'admin';
+  const nextApprovedBy = status === 'published' || status === 'scheduled' ? actor : existing.approved_by;
+  db.prepare(
+    `UPDATE work_items SET status = ?, approved_by = ?, updated_at = datetime('now') WHERE id = ?`
+  ).run(status, nextApprovedBy, id);
+
   const updated = queryWorksWithJoins('WHERE w.id = ?', [id], 'w.id DESC', 1)[0];
+  recordAuditLog({
+    actorUsername: actor,
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'status_change',
+    entityType: 'work',
+    entityId: id,
+    entityTitle: existing.title,
+    details: `الحالة الجديدة: ${status}`,
+  });
   res.json({ item: updated });
 });
 
-app.delete('/api/admin/works/samples', requirePermission('delete_works'), (_req, res) => {
+app.delete('/api/admin/works/samples', requirePermission('delete_works'), (req: AdminRequest, res) => {
   const result = db.prepare('DELETE FROM work_items WHERE is_sample = 1').run();
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'delete',
+    entityType: 'work',
+    entityTitle: `حذف النماذج التجريبية (${Number(result.changes || 0)})`,
+  });
   res.json({ deleted: Number(result.changes || 0) });
 });
 
-app.delete('/api/admin/works/:id', requirePermission('delete_works'), (req, res) => {
+app.delete('/api/admin/works/:id', requirePermission('delete_works'), (req: AdminRequest, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: 'معرف غير صالح.' });
     return;
   }
+  const existing = db.prepare('SELECT title FROM work_items WHERE id = ?').get(id) as { title: string } | undefined;
   const result = db.prepare('DELETE FROM work_items WHERE id = ?').run(id);
   if (result.changes === 0) {
     res.status(404).json({ error: 'المحتوى غير موجود.' });
     return;
   }
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'delete',
+    entityType: 'work',
+    entityId: id,
+    entityTitle: existing?.title || `#${id}`,
+  });
   res.json({ ok: true });
 });
 
@@ -1641,7 +2206,7 @@ app.get('/api/admin/categories', requireAdmin, (_req, res) => {
   res.json({ categories: getCategoriesWithCounts(false) });
 });
 
-app.post('/api/admin/categories', requirePermission('manage_categories'), (req, res) => {
+app.post('/api/admin/categories', requirePermission('manage_categories'), (req: AdminRequest, res) => {
   const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
   const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
   const parentId =
@@ -1660,13 +2225,22 @@ app.post('/api/admin/categories', requirePermission('manage_categories'), (req, 
     .prepare('INSERT INTO categories (name, slug, parent_id, description, sort_order) VALUES (?, ?, ?, ?, ?)')
     .run(name, slug, parentId, description, Number(maxOrder.m) + 1);
 
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'create',
+    entityType: 'category',
+    entityId: Number(result.lastInsertRowid),
+    entityTitle: name,
+  });
+
   res.status(201).json({
     id: Number(result.lastInsertRowid),
     categories: getCategoriesWithCounts(false),
   });
 });
 
-app.put('/api/admin/categories/reorder', requirePermission('manage_categories'), (req, res) => {
+app.put('/api/admin/categories/reorder', requirePermission('manage_categories'), (req: AdminRequest, res) => {
   const orders = Array.isArray(req.body?.orders) ? req.body.orders : null;
   if (!orders || orders.length === 0) {
     res.status(400).json({ error: 'بيانات ترتيب التصنيفات غير صالحة.' });
@@ -1701,10 +2275,18 @@ app.put('/api/admin/categories/reorder', requirePermission('manage_categories'),
     return;
   }
 
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'reorder',
+    entityType: 'category',
+    entityTitle: `ترتيب ${validEntries.length} تصنيفات`,
+  });
+
   res.json({ categories: getCategoriesWithCounts(false) });
 });
 
-app.put('/api/admin/categories/:id', requirePermission('manage_categories'), (req, res) => {
+app.put('/api/admin/categories/:id', requirePermission('manage_categories'), (req: AdminRequest, res) => {
   const id = Number(req.params.id);
   const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
   const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
@@ -1722,10 +2304,18 @@ app.put('/api/admin/categories/:id', requirePermission('manage_categories'), (re
     res.status(404).json({ error: 'التصنيف غير موجود.' });
     return;
   }
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'update',
+    entityType: 'category',
+    entityId: id,
+    entityTitle: name,
+  });
   res.json({ categories: getCategoriesWithCounts(false) });
 });
 
-app.delete('/api/admin/categories/:id', requirePermission('manage_categories'), (req, res) => {
+app.delete('/api/admin/categories/:id', requirePermission('manage_categories'), (req: AdminRequest, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: 'معرف غير صالح.' });
@@ -1740,6 +2330,7 @@ app.delete('/api/admin/categories/:id', requirePermission('manage_categories'), 
     });
     return;
   }
+  const existingCat = db.prepare('SELECT name FROM categories WHERE id = ?').get(id) as { name: string } | undefined;
   const removedIds = new Set(getCategoryTreeIds(id));
   const worksWithExtras = db
     .prepare(`SELECT id, extra_category_ids FROM work_items WHERE extra_category_ids != '[]'`)
@@ -1761,6 +2352,14 @@ app.delete('/api/admin/categories/:id', requirePermission('manage_categories'), 
   db.prepare('UPDATE work_items SET subcategory_id = NULL WHERE subcategory_id = ?').run(id);
   db.prepare('DELETE FROM categories WHERE parent_id = ?').run(id);
   db.prepare('DELETE FROM categories WHERE id = ?').run(id);
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'delete',
+    entityType: 'category',
+    entityId: id,
+    entityTitle: existingCat?.name || `#${id}`,
+  });
   res.json({ categories: getCategoriesWithCounts(false) });
 });
 
@@ -2078,9 +2677,74 @@ app.put('/api/admin/settings', requirePermission('manage_settings'), (req, res) 
       if (key === 'radio_schedule_json') {
         trimmed = JSON.stringify(parseRadioScheduleJson(trimmed || '[]'));
       }
+      if (key === 'comments_placement') {
+        if (!VALID_COMMENTS_PLACEMENTS.includes(trimmed as (typeof VALID_COMMENTS_PLACEMENTS)[number])) {
+          trimmed = 'below_details';
+        }
+      }
+      if (key === 'comments_style') {
+        if (!VALID_COMMENTS_STYLES.includes(trimmed as (typeof VALID_COMMENTS_STYLES)[number])) {
+          trimmed = 'cards';
+        }
+      }
+      if (key === 'comments_limit') {
+        const lim = Number(trimmed);
+        trimmed = Number.isFinite(lim) ? String(Math.max(3, Math.min(50, Math.floor(lim)))) : '20';
+      }
+      if (key === 'series_placement') {
+        if (!VALID_SERIES_PLACEMENTS.includes(trimmed as (typeof VALID_SERIES_PLACEMENTS)[number])) {
+          trimmed = 'home_bottom';
+        }
+      }
+      if (key === 'series_style') {
+        if (!VALID_SERIES_STYLES.includes(trimmed as (typeof VALID_SERIES_STYLES)[number])) {
+          trimmed = 'cards';
+        }
+      }
+      if (key === 'series_items_json') {
+        trimmed = JSON.stringify(parseSeriesItemsJson(trimmed || '[]'));
+      }
+      if (key === 'clubs_placement') {
+        if (!VALID_CLUBS_PLACEMENTS.includes(trimmed as (typeof VALID_CLUBS_PLACEMENTS)[number])) {
+          trimmed = 'home_bottom';
+        }
+      }
+      if (key === 'clubs_style') {
+        if (!VALID_CLUBS_STYLES.includes(trimmed as (typeof VALID_CLUBS_STYLES)[number])) {
+          trimmed = 'cards';
+        }
+      }
+      if (key === 'clubs_list_json') {
+        trimmed = JSON.stringify(parseClubsListJson(trimmed || '[]'));
+      }
+      if (key === 'competitions_placement') {
+        if (!VALID_COMPETITIONS_PLACEMENTS.includes(trimmed as (typeof VALID_COMPETITIONS_PLACEMENTS)[number])) {
+          trimmed = 'both';
+        }
+      }
+      if (key === 'competitions_style') {
+        if (!VALID_COMPETITIONS_STYLES.includes(trimmed as (typeof VALID_COMPETITIONS_STYLES)[number])) {
+          trimmed = 'podium';
+        }
+      }
+      if (key === 'competitions_json') {
+        trimmed = JSON.stringify(parseCompetitionsJson(trimmed || '[]'));
+      }
+      if (key === 'audit_log_limit') {
+        const lim = Number(trimmed);
+        trimmed = Number.isFinite(lim) ? String(Math.max(10, Math.min(100, Math.floor(lim)))) : '25';
+      }
       upsert.run(key, trimmed);
     }
   }
+
+  recordAuditLog({
+    actorUsername: (req as AdminRequest).adminUsername || 'admin',
+    actorDisplayName: (req as AdminRequest).adminDisplayName,
+    actionType: 'update',
+    entityType: 'settings',
+    entityTitle: 'تحديث إعدادات المنصة',
+  });
 
   res.json({ settings: getSettings() });
 });
@@ -2096,7 +2760,7 @@ app.get('/api/admin/radio-requests', requireAdmin, (_req, res) => {
   res.json({ items: rows });
 });
 
-app.patch('/api/admin/radio-requests/:id', requirePermission('manage_settings'), (req, res) => {
+app.patch('/api/admin/radio-requests/:id', requirePermission('manage_settings'), (req: AdminRequest, res) => {
   const id = Number(req.params.id);
   const status = req.body?.status;
   const adminNote = typeof req.body?.admin_note === 'string' ? req.body.admin_note.trim().slice(0, 200) : '';
@@ -2111,11 +2775,20 @@ app.patch('/api/admin/radio-requests/:id', requirePermission('manage_settings'),
     res.status(404).json({ error: 'الرسالة غير موجودة.' });
     return;
   }
-  const updated = db.prepare(`SELECT * FROM radio_requests WHERE id = ?`).get(id);
+  const updated = db.prepare(`SELECT * FROM radio_requests WHERE id = ?`).get(id) as unknown as RadioRequestItem;
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'moderate',
+    entityType: 'radio_request',
+    entityId: id,
+    entityTitle: updated.sender_name,
+    details: `الحالة: ${status}`,
+  });
   res.json({ item: updated });
 });
 
-app.delete('/api/admin/radio-requests/:id', requirePermission('manage_settings'), (req, res) => {
+app.delete('/api/admin/radio-requests/:id', requirePermission('manage_settings'), (req: AdminRequest, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: 'معرف غير صالح.' });
@@ -2126,7 +2799,252 @@ app.delete('/api/admin/radio-requests/:id', requirePermission('manage_settings')
     res.status(404).json({ error: 'الرسالة غير موجودة.' });
     return;
   }
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'delete',
+    entityType: 'radio_request',
+    entityId: id,
+    entityTitle: `إهداء/اقتراح إذاعي #${id}`,
+  });
   res.json({ ok: true });
+});
+
+// ---------- Admin Moderated Encouraging Comments ----------
+app.get('/api/admin/comments', requireAnyPermission(['manage_works', 'manage_settings']), (_req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT wc.id, wc.work_id, w.title AS work_title, wc.author_name, wc.author_role, wc.message, wc.status, wc.admin_note, wc.created_at
+       FROM work_comments wc
+       LEFT JOIN work_items w ON w.id = wc.work_id
+       ORDER BY CASE wc.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, wc.id DESC
+       LIMIT 160`
+    )
+    .all() as unknown as WorkCommentItem[];
+  res.json({ items: rows });
+});
+
+app.patch('/api/admin/comments/:id', requireAnyPermission(['manage_works', 'manage_settings']), (req: AdminRequest, res) => {
+  const id = Number(req.params.id);
+  const status = req.body?.status;
+  const adminNote = typeof req.body?.admin_note === 'string' ? req.body.admin_note.trim().slice(0, 200) : '';
+  if (!Number.isInteger(id) || id <= 0 || !['pending', 'approved', 'rejected'].includes(status)) {
+    res.status(400).json({ error: 'بيانات حالة التعليق غير صالحة.' });
+    return;
+  }
+  const result = db
+    .prepare(`UPDATE work_comments SET status = ?, admin_note = ? WHERE id = ?`)
+    .run(status, adminNote, id);
+  if (result.changes === 0) {
+    res.status(404).json({ error: 'التعليق غير موجود.' });
+    return;
+  }
+  const updated = db
+    .prepare(
+      `SELECT wc.*, w.title AS work_title FROM work_comments wc LEFT JOIN work_items w ON w.id = wc.work_id WHERE wc.id = ?`
+    )
+    .get(id) as unknown as WorkCommentItem;
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'moderate',
+    entityType: 'comment',
+    entityId: id,
+    entityTitle: updated.author_name,
+    details: `${updated.work_title || ''} — الحالة: ${status}`,
+  });
+  res.json({ item: updated });
+});
+
+app.delete('/api/admin/comments/:id', requireAnyPermission(['manage_works', 'manage_settings']), (req: AdminRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'معرف التعليق غير صالح.' });
+    return;
+  }
+  const existing = db.prepare('SELECT author_name FROM work_comments WHERE id = ?').get(id) as
+    | { author_name: string }
+    | undefined;
+  const result = db.prepare('DELETE FROM work_comments WHERE id = ?').run(id);
+  if (result.changes === 0) {
+    res.status(404).json({ error: 'التعليق غير موجود.' });
+    return;
+  }
+  recordAuditLog({
+    actorUsername: req.adminUsername || 'admin',
+    actorDisplayName: req.adminDisplayName,
+    actionType: 'delete',
+    entityType: 'comment',
+    entityId: id,
+    entityTitle: existing?.author_name || `تعليق #${id}`,
+  });
+  res.json({ ok: true });
+});
+
+// ---------- Admin Audit Logs ----------
+app.get(
+  '/api/admin/audit-logs',
+  requireAnyPermission(['manage_works', 'manage_settings', 'manage_users']),
+  (req, res) => {
+    const settings = getSettings();
+    const defaultLim = Number(settings.audit_log_limit) || 25;
+    const reqLim = req.query.limit ? Number(req.query.limit) : defaultLim;
+    const limit = Math.max(5, Math.min(200, Number.isFinite(reqLim) ? Math.floor(reqLim) : 25));
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const entityType = typeof req.query.entityType === 'string' ? req.query.entityType.trim() : '';
+
+    const conditions: string[] = [];
+    const params: Array<string | number> = [];
+    if (q) {
+      conditions.push(
+        `(actor_username LIKE ? OR actor_display_name LIKE ? OR entity_title LIKE ? OR details LIKE ?)`
+      );
+      const like = `%${q}%`;
+      params.push(like, like, like, like);
+    }
+    if (entityType) {
+      conditions.push(`entity_type = ?`);
+      params.push(entityType);
+    }
+    const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const items = db
+      .prepare(`SELECT * FROM audit_logs ${whereClause} ORDER BY id DESC LIMIT ?`)
+      .all(...params, limit) as unknown as AuditLogItem[];
+    res.json({ items });
+  }
+);
+
+// ---------- Admin Term Report Data Endpoint ----------
+app.get('/api/admin/reports/term', requireAnyPermission(['manage_works', 'manage_settings']), (_req, res) => {
+  const settings = getSettings();
+  const siteStats = getPublicSiteStats();
+  const allWorks = queryWorksWithJoins('', [], 'w.publish_date DESC, w.id DESC');
+
+  const gradeMap = new Map<string, { grade_level: string; works_count: number; total_views: number; total_likes: number }>();
+  const catMap = new Map<string, { category_name: string; works_count: number; total_views: number; total_likes: number }>();
+  const studentMap = new Map<
+    string,
+    {
+      student_name: string;
+      grade_level: string;
+      class_section: string;
+      works_count: number;
+      total_views: number;
+      total_likes: number;
+      latest_thumbnail: string;
+      latest_title: string;
+      categories: Set<string>;
+    }
+  >();
+
+  let publishedWorks = 0;
+  let pendingReviewWorks = 0;
+  let scheduledWorks = 0;
+  let draftWorks = 0;
+  let totalViews = 0;
+  let totalLikes = 0;
+  let totalComments = 0;
+
+  for (const w of allWorks) {
+    if (w.status === 'published') publishedWorks++;
+    else if (w.status === 'pending_review') pendingReviewWorks++;
+    else if (w.status === 'scheduled') scheduledWorks++;
+    else draftWorks++;
+
+    totalViews += Number(w.views_count || 0);
+    totalLikes += Number(w.likes_count || 0);
+    totalComments += Number(w.comments_count || 0);
+
+    const gKey = (w.grade_level || 'غير محدد').trim() || 'غير محدد';
+    const gEntry = gradeMap.get(gKey) || { grade_level: gKey, works_count: 0, total_views: 0, total_likes: 0 };
+    gEntry.works_count += 1;
+    gEntry.total_views += Number(w.views_count || 0);
+    gEntry.total_likes += Number(w.likes_count || 0);
+    gradeMap.set(gKey, gEntry);
+
+    const cKey = (w.category_name || 'عام').trim() || 'عام';
+    const cEntry = catMap.get(cKey) || { category_name: cKey, works_count: 0, total_views: 0, total_likes: 0 };
+    cEntry.works_count += 1;
+    cEntry.total_views += Number(w.views_count || 0);
+    cEntry.total_likes += Number(w.likes_count || 0);
+    catMap.set(cKey, cEntry);
+
+    const sKey = (w.student_name || '').trim();
+    if (sKey && w.status === 'published') {
+      const sb = studentMap.get(sKey) || {
+        student_name: sKey,
+        grade_level: w.grade_level || '',
+        class_section: w.class_section || '',
+        works_count: 0,
+        total_views: 0,
+        total_likes: 0,
+        latest_thumbnail: w.thumbnail_url || '',
+        latest_title: w.title,
+        categories: new Set<string>(),
+      };
+      sb.works_count += 1;
+      sb.total_views += Number(w.views_count || 0);
+      sb.total_likes += Number(w.likes_count || 0);
+      if (w.category_name) sb.categories.add(w.category_name);
+      studentMap.set(sKey, sb);
+    }
+  }
+
+  const clubs = parseClubsListJson(settings.clubs_list_json).filter((c) => c.enabled);
+  const byClub = clubs.map((club) => {
+    const matched = allWorks.filter((w) => doesWorkMatchClub(w, club));
+    return {
+      club_name: club.name,
+      supervisor: club.supervisor || 'غير محدد',
+      members_count: club.members.length,
+      works_count: matched.length,
+      total_views: matched.reduce((acc, w) => acc + Number(w.views_count || 0), 0),
+      total_likes: matched.reduce((acc, w) => acc + Number(w.likes_count || 0), 0),
+    };
+  });
+
+  const topStudents: HonorRollEntry[] = Array.from(studentMap.values())
+    .sort((a, b) => b.works_count - a.works_count || b.total_likes - a.total_likes || b.total_views - a.total_views)
+    .slice(0, 20)
+    .map((s) => ({
+      student_name: s.student_name,
+      grade_level: s.grade_level,
+      class_section: s.class_section,
+      works_count: s.works_count,
+      total_views: s.total_views,
+      total_likes: s.total_likes,
+      latest_thumbnail: s.latest_thumbnail,
+      latest_title: s.latest_title,
+      categories: Array.from(s.categories),
+    }));
+
+  const report: TermReportData = {
+    generated_at: new Date().toISOString(),
+    school_name: settings.school_name,
+    platform_title: settings.platform_title,
+    academic_year: settings.academic_year,
+    term_label: settings.report_term_label || 'التقرير الفصلي للإنتاجات التربوية',
+    director_name: settings.report_director_name || settings.school_name,
+    summary: {
+      total_works: allWorks.length,
+      published_works: publishedWorks,
+      pending_review_works: pendingReviewWorks,
+      scheduled_works: scheduledWorks,
+      draft_works: draftWorks,
+      total_views: totalViews,
+      total_likes: totalLikes,
+      total_comments: totalComments,
+      total_site_visits: siteStats.total_site_visits,
+      unique_students: studentMap.size,
+    },
+    by_grade: Array.from(gradeMap.values()).sort((a, b) => b.works_count - a.works_count),
+    by_category: Array.from(catMap.values()).sort((a, b) => b.works_count - a.works_count),
+    by_club: byClub,
+    top_students: topStudents,
+    works: allWorks,
+  };
+
+  res.json({ report });
 });
 
 // ---------- Admin Platform Backup Export & Restore ----------
@@ -2139,20 +3057,28 @@ app.get('/api/admin/backup/export', requirePermission('manage_settings'), (_req,
   const radioRequests = db
     .prepare('SELECT id, sender_name, sender_role, request_type, target_person, message, status, admin_note, created_at FROM radio_requests ORDER BY id ASC')
     .all();
+  const workComments = db
+    .prepare('SELECT id, work_id, author_name, author_role, message, status, admin_note, created_at FROM work_comments ORDER BY id ASC')
+    .all();
+  const competitionVotes = db
+    .prepare('SELECT id, competition_id, work_id, voter_hash, created_at FROM competition_votes ORDER BY id ASC')
+    .all();
 
   res.json({
     format: 'alhassan-platform-backup-v1',
-    version: 1,
+    version: 2,
     exported_at: new Date().toISOString(),
     settings,
     categories,
     works,
     radio_requests: radioRequests,
+    work_comments: workComments,
+    competition_votes: competitionVotes,
   });
 });
 
-app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req, res) => {
-  const backup = req.body;
+app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req: AdminRequest, res) => {
+  const backup = req.body?.bundle && typeof req.body.bundle === 'object' ? req.body.bundle : req.body;
   if (!backup || typeof backup !== 'object' || backup.format !== 'alhassan-platform-backup-v1') {
     res.status(400).json({ error: 'ملف النسخة الاحتياطية غير صالح أو غير متوافق مع صيغة المنصة.' });
     return;
@@ -2162,6 +3088,7 @@ app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req
   const incomingCats = Array.isArray(backup.categories) ? backup.categories : [];
   const incomingWorks = Array.isArray(backup.works) ? backup.works : [];
   const incomingRequests = Array.isArray(backup.radio_requests) ? backup.radio_requests : [];
+  const incomingComments = Array.isArray(backup.work_comments) ? backup.work_comments : [];
 
   try {
     db.exec('BEGIN IMMEDIATE');
@@ -2222,18 +3149,20 @@ app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req
       | undefined;
     const fallbackCatId = Number(fallbackCatRow?.id || 1);
 
+    const workIdMap = new Map<number, number>();
     if (incomingWorks.length > 0 && fallbackCatId > 0) {
       db.prepare('DELETE FROM work_items').run();
       const insertWork = db.prepare(`
         INSERT INTO work_items (
-          title, description, student_name, grade_level, class_section, publish_date,
+          title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
           content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
           thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids,
-          keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, is_sample
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, created_by, approved_by, is_sample
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const rawWork of incomingWorks) {
         const w = rawWork as Record<string, unknown>;
+        const oldWorkId = Number(w.id);
         const mappedCatId = catIdMap.get(Number(w.category_id)) || Number(w.category_id) || fallbackCatId;
         const mappedSubId =
           w.subcategory_id !== null && w.subcategory_id !== undefined
@@ -2250,13 +3179,16 @@ app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req
         });
         if ('error' in sanitized) continue;
         const d = sanitized.data;
-        insertWork.run(
+        const wr = insertWork.run(
           d.title,
           d.description,
           d.student_name,
           d.grade_level,
           d.class_section,
           d.publish_date,
+          d.publish_at,
+          d.series_id,
+          d.series_order,
           d.content_type,
           d.source_method,
           d.original_url,
@@ -2277,8 +3209,13 @@ app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req
           Math.max(0, Number(w.views_count) || 0),
           Math.max(0, Number(w.likes_count) || 0),
           d.sort_order,
+          typeof w.created_by === 'string' ? w.created_by.slice(0, 80) : '',
+          typeof w.approved_by === 'string' ? w.approved_by.slice(0, 80) : '',
           w.is_sample ? 1 : 0
         );
+        if (Number.isInteger(oldWorkId) && oldWorkId > 0) {
+          workIdMap.set(oldWorkId, Number(wr.lastInsertRowid));
+        }
       }
     }
 
@@ -2308,9 +3245,49 @@ app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req
       }
     }
 
+    if (incomingComments.length > 0) {
+      db.prepare('DELETE FROM work_comments').run();
+      const insertCom = db.prepare(
+        `INSERT INTO work_comments (work_id, author_name, author_role, message, status, admin_note)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      );
+      for (const rawCom of incomingComments) {
+        const rc = rawCom as Record<string, unknown>;
+        const mappedWorkId = workIdMap.get(Number(rc.work_id)) || Number(rc.work_id);
+        const aName = typeof rc.author_name === 'string' ? rc.author_name.trim().slice(0, 80) : '';
+        const msg = typeof rc.message === 'string' ? rc.message.trim().slice(0, 450) : '';
+        if (!mappedWorkId || !aName || !msg) continue;
+        const cStatus = ['pending', 'approved', 'rejected'].includes(String(rc.status))
+          ? String(rc.status)
+          : 'pending';
+        insertCom.run(
+          mappedWorkId,
+          aName,
+          typeof rc.author_role === 'string' ? rc.author_role.trim().slice(0, 60) : '',
+          msg,
+          cStatus,
+          typeof rc.admin_note === 'string' ? rc.admin_note.trim().slice(0, 200) : ''
+        );
+      }
+    }
+
     db.exec('COMMIT');
+    recordAuditLog({
+      actorUsername: req.adminUsername || 'admin',
+      actorDisplayName: req.adminDisplayName,
+      actionType: 'restore_backup',
+      entityType: 'system',
+      entityTitle: `استعادة نسخة احتياطية (${incomingWorks.length} مادة)`,
+    });
     res.json({
       ok: true,
+      restored: {
+        settings: true,
+        categories: incomingCats.length,
+        works: incomingWorks.length,
+        radio_requests: incomingRequests.length,
+        comments: incomingComments.length,
+      },
       restored_categories: incomingCats.length,
       restored_works: incomingWorks.length,
       restored_requests: incomingRequests.length,

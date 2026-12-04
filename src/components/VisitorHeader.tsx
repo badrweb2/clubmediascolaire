@@ -93,16 +93,36 @@ export function VisitorHeader() {
         external: false,
       });
     }
+    if (
+      settings.series_enabled === '1' &&
+      settings.series_show_in_nav === '1' &&
+      !hiddenSet.has('nav_series')
+    ) {
+      autoLinks.push({
+        key: 'nav_series',
+        label: (settings.series_title || '').trim() || 'السلاسل التعليمية',
+        path: '/series',
+        external: false,
+      });
+    }
+    if (
+      settings.clubs_enabled === '1' &&
+      settings.clubs_show_in_nav === '1' &&
+      !hiddenSet.has('nav_clubs')
+    ) {
+      autoLinks.push({
+        key: 'nav_clubs',
+        label: (settings.clubs_title || '').trim() || 'الأندية المدرسية',
+        path: '/clubs',
+        external: false,
+      });
+    }
 
     return [...builtIn, ...autoLinks, ...customResolved];
   }, [settings]);
 
-  const handleNav = (path: string, external = false) => {
+  const handleNav = (path: string) => {
     setMobileOpen(false);
-    if (external) {
-      window.open(path, '_blank', 'noopener,noreferrer');
-      return;
-    }
     navigate(path);
   };
 
@@ -175,7 +195,7 @@ export function VisitorHeader() {
                 onClick={(e) => {
                   if (!link.external) {
                     e.preventDefault();
-                    handleNav(link.path, false);
+                    handleNav(link.path);
                   }
                 }}
                 style={active ? { backgroundColor: accentColor, borderColor: accentColor } : undefined}
@@ -206,7 +226,7 @@ export function VisitorHeader() {
                 onClick={(e) => {
                   if (!link.external) {
                     e.preventDefault();
-                    handleNav(link.path, false);
+                    handleNav(link.path);
                   } else {
                     setMobileOpen(false);
                   }

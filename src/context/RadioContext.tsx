@@ -16,7 +16,7 @@ import {
   playRadioTuningSweep,
   sendYouTubeAudioCommand,
 } from '../lib/radioEffects.ts';
-import type { RadioJingleItem, RadioTrack } from '../types.ts';
+import type { RadioJingleItem, RadioTickerExtra, RadioTrack } from '../types.ts';
 
 export type RadioMode = 'archive' | 'live';
 
@@ -24,6 +24,7 @@ interface RadioContextValue {
   tracks: RadioTrack[];
   queue: RadioTrack[];
   jingles: RadioJingleItem[];
+  approvedTickerExtras: RadioTickerExtra[];
   currentIndex: number;
   currentTrack: RadioTrack | null;
   nextTrack: RadioTrack | null;
@@ -77,6 +78,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
   const [tracks, setTracks] = useState<RadioTrack[]>([]);
   const [queue, setQueue] = useState<RadioTrack[]>([]);
   const [jingles, setJingles] = useState<RadioJingleItem[]>([]);
+  const [approvedTickerExtras, setApprovedTickerExtras] = useState<RadioTickerExtra[]>([]);
   const [activeJingle, setActiveJingle] = useState<{ item: RadioJingleItem; seq: number } | null>(
     null
   );
@@ -140,11 +142,14 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       const data = (await res.json()) as {
         tracks?: RadioTrack[];
         jingles?: RadioJingleItem[];
+        approvedTickerExtras?: RadioTickerExtra[];
       };
       const fetched = Array.isArray(data.tracks) ? data.tracks : [];
       const fetchedJingles = Array.isArray(data.jingles) ? data.jingles : [];
+      const fetchedExtras = Array.isArray(data.approvedTickerExtras) ? data.approvedTickerExtras : [];
       setTracks(fetched);
       setJingles(fetchedJingles);
+      setApprovedTickerExtras(fetchedExtras);
       const nextQueue = effectiveShuffle ? shuffleArray(fetched) : fetched;
       setQueue(nextQueue);
       setCurrentIndex((prev) => (prev < nextQueue.length ? prev : 0));
@@ -164,6 +169,9 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
     settings.radio_shuffle_enabled,
     settings.radio_gdrive_audio_url,
     settings.radio_jingle_url,
+    settings.radio_ticker_include_requests,
+    settings.radio_ticker_include_comments,
+    settings.comments_enabled,
   ]);
 
   const currentTrack = mode === 'archive' ? queue[currentIndex] || null : null;
@@ -554,6 +562,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       tracks,
       queue,
       jingles,
+      approvedTickerExtras,
       currentIndex,
       currentTrack,
       nextTrack,
@@ -591,6 +600,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       tracks,
       queue,
       jingles,
+      approvedTickerExtras,
       currentIndex,
       currentTrack,
       nextTrack,

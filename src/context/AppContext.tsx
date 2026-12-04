@@ -32,6 +32,8 @@ interface AppContextValue {
   auth: AuthState;
   token: string | null;
   hasPermission: (perm: AdminPermission) => boolean;
+  hasAnyPermission: (perms: AdminPermission[]) => boolean;
+  isAssistantTeacherOnly: boolean;
   setSession: (
     token: string,
     username: string,
@@ -298,6 +300,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [auth]
   );
 
+  const hasAnyPermission = useCallback(
+    (perms: AdminPermission[]) => perms.some((p) => hasPermission(p)),
+    [hasPermission]
+  );
+
+  const isAssistantTeacherOnly =
+    auth.authenticated &&
+    !auth.isPrimary &&
+    !auth.envManaged &&
+    Array.isArray(auth.permissions) &&
+    auth.permissions.includes('submit_pending_works') &&
+    !auth.permissions.includes('manage_works');
+
   const clearSession = useCallback(async () => {
     if (token) {
       try {
@@ -339,6 +354,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         auth,
         token,
         hasPermission,
+        hasAnyPermission,
+        isAssistantTeacherOnly,
         setSession,
         clearSession,
         refreshAuthStatus,

@@ -11,6 +11,12 @@ import {
   DEFAULT_PLATFORM_SETTINGS,
   SETTING_KEYS,
   VALID_ANNOUNCEMENT_SPEEDS,
+  VALID_CLUBS_PLACEMENTS,
+  VALID_CLUBS_STYLES,
+  VALID_COMMENTS_PLACEMENTS,
+  VALID_COMMENTS_STYLES,
+  VALID_COMPETITIONS_PLACEMENTS,
+  VALID_COMPETITIONS_STYLES,
   VALID_EVENTS_CARD_RADII,
   VALID_EVENTS_CARD_SHADOWS,
   VALID_EVENTS_CARD_THEMES,
@@ -27,13 +33,19 @@ import {
   VALID_RADIO_SCHEDULE_PLACEMENTS,
   VALID_RADIO_SCHEDULE_STYLES,
   VALID_RADIO_THEMES,
+  VALID_SERIES_PLACEMENTS,
+  VALID_SERIES_STYLES,
   VALID_SOCIAL_ICONS,
   VALID_UI_SOUND_PRESETS,
+  doesWorkMatchClub,
   isSafeSocialUrl,
   isSettingEnabled,
   mergePlatformSettings,
+  parseClubsListJson,
+  parseCompetitionsJson,
   parseEventsCalendarJson,
   parseRadioScheduleJson,
+  parseSeriesItemsJson,
 } from '../../src/lib/settingsDefaults.ts';
 import {
   isValidMultiUrlInput,
@@ -55,7 +67,9 @@ import {
 import type {
   AdminPermission,
   AdminUserSummary,
+  AuditLogItem,
   Category,
+  CompetitionPublicView,
   ContentType,
   ExtraMediaItem,
   HonorRollEntry,
@@ -64,7 +78,10 @@ import type {
   PublicSiteStats,
   PublishStatus,
   RadioRequestItem,
+  RadioTickerExtra,
   SourceMethod,
+  TermReportData,
+  WorkCommentItem,
   WorkItem,
 } from '../../src/types.ts';
 
@@ -101,7 +118,7 @@ const VALID_CONTENT_TYPES: ContentType[] = [
   'project',
 ];
 const VALID_SOURCE_METHODS: SourceMethod[] = ['gdrive', 'direct', 'youtube', 'project_bundle'];
-const VALID_STATUSES: PublishStatus[] = ['published', 'draft'];
+const VALID_STATUSES: PublishStatus[] = ['published', 'draft', 'pending_review', 'scheduled'];
 const CUSTOM_WORK_ORDER_SQL =
   'CASE WHEN w.sort_order > 0 THEN 0 ELSE 1 END ASC, w.sort_order ASC, w.publish_date DESC, w.id DESC';
 
@@ -273,6 +290,9 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
       grade_level TEXT NOT NULL DEFAULT '',
       class_section TEXT NOT NULL DEFAULT '',
       publish_date TEXT NOT NULL DEFAULT (date('now')),
+      publish_at TEXT NOT NULL DEFAULT '',
+      series_id TEXT NOT NULL DEFAULT '',
+      series_order INTEGER NOT NULL DEFAULT 1,
       content_type TEXT NOT NULL,
       source_method TEXT NOT NULL,
       original_url TEXT NOT NULL,
@@ -294,6 +314,8 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
       likes_count INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL DEFAULT 0,
       is_sample INTEGER NOT NULL DEFAULT 0,
+      created_by TEXT NOT NULL DEFAULT '',
+      approved_by TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`),
@@ -313,6 +335,35 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
       message TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'pending',
       admin_note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS work_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      work_id INTEGER NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
+      author_name TEXT NOT NULL,
+      author_role TEXT NOT NULL DEFAULT '',
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      admin_note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS competition_votes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      competition_id TEXT NOT NULL,
+      work_id INTEGER NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
+      voter_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(competition_id, voter_hash)
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor_username TEXT NOT NULL,
+      actor_display_name TEXT NOT NULL DEFAULT '',
+      action_type TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL DEFAULT '',
+      entity_title TEXT NOT NULL DEFAULT '',
+      details TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`),
   ]);
@@ -638,6 +689,21 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
   if (!workCols.some((c) => c.name === 'likes_count')) {
     await db.prepare(`ALTER TABLE work_items ADD COLUMN likes_count INTEGER NOT NULL DEFAULT 0`).run();
   }
+  if (!workCols.some((c) => c.name === 'publish_at')) {
+    await db.prepare(`ALTER TABLE work_items ADD COLUMN publish_at TEXT NOT NULL DEFAULT ''`).run();
+  }
+  if (!workCols.some((c) => c.name === 'series_id')) {
+    await db.prepare(`ALTER TABLE work_items ADD COLUMN series_id TEXT NOT NULL DEFAULT ''`).run();
+  }
+  if (!workCols.some((c) => c.name === 'series_order')) {
+    await db.prepare(`ALTER TABLE work_items ADD COLUMN series_order INTEGER NOT NULL DEFAULT 1`).run();
+  }
+  if (!workCols.some((c) => c.name === 'created_by')) {
+    await db.prepare(`ALTER TABLE work_items ADD COLUMN created_by TEXT NOT NULL DEFAULT ''`).run();
+  }
+  if (!workCols.some((c) => c.name === 'approved_by')) {
+    await db.prepare(`ALTER TABLE work_items ADD COLUMN approved_by TEXT NOT NULL DEFAULT ''`).run();
+  }
 
   const sortOrderMigrated = await db
     .prepare(`SELECT value FROM platform_settings WHERE key = '_internal_work_sort_order_migrated'`)
@@ -795,7 +861,98 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
     await db.batch(stmts);
   }
 
+  const seriesCommentsSeeded = await db
+    .prepare(`SELECT value FROM platform_settings WHERE key = '_internal_sample_series_comments_v1'`)
+    .first<{ value: string }>();
+  if (seriesCommentsSeeded?.value !== '1') {
+    await db.batch([
+      db.prepare(
+        `UPDATE work_items SET series_id = 'series-radio-stories', series_order = 1 WHERE is_sample = 1 AND content_type = 'audio' AND title LIKE '%الإذاعة%' AND series_id = ''`
+      ),
+      db.prepare(
+        `UPDATE work_items SET series_id = 'series-radio-stories', series_order = 2 WHERE is_sample = 1 AND content_type = 'audio' AND title LIKE '%بودكاست%' AND series_id = ''`
+      ),
+      db.prepare(
+        `UPDATE work_items SET series_id = 'series-science-lab', series_order = 1 WHERE is_sample = 1 AND title LIKE '%الري الذكي%' AND series_id = ''`
+      ),
+      db.prepare(
+        `UPDATE work_items SET series_id = 'series-science-lab', series_order = 2 WHERE is_sample = 1 AND title LIKE '%الروبوت%' AND series_id = ''`
+      ),
+    ]);
+    const existingCom = await db.prepare('SELECT COUNT(*) as c FROM work_comments').first<{ c: number }>();
+    if (!existingCom || Number(existingCom.c) === 0) {
+      const firstSample = await db
+        .prepare(`SELECT id FROM work_items WHERE status = 'published' ORDER BY id ASC LIMIT 1`)
+        .first<{ id: number }>();
+      if (firstSample) {
+        await db
+          .prepare(
+            `INSERT INTO work_comments (work_id, author_name, author_role, message, status)
+             VALUES (?, ?, ?, ?, 'approved')`
+          )
+          .bind(
+            firstSample.id,
+            'أسرة التلميذة سلمى',
+            'ولي أمر',
+            'عمل علمي رائع يشجع أبناءنا على الابتكار والحفاظ على البيئة، كل التوفيق للفريق!'
+          )
+          .run();
+      }
+    }
+    await db
+      .prepare(`INSERT OR REPLACE INTO platform_settings (key, value) VALUES ('_internal_sample_series_comments_v1', '1')`)
+      .run();
+  }
+
   initializedD1 = true;
+}
+
+function buildPublicWorkVisibilitySqlD1(alias = 'w.', nowIso = new Date().toISOString()): {
+  sql: string;
+  params: [string, string];
+} {
+  const col = (name: string) => `${alias}${name}`;
+  return {
+    sql: `((${col('status')} = 'published' AND (${col('publish_at')} = '' OR ${col('publish_at')} <= ?)) OR (${col('status')} = 'scheduled' AND ${col('publish_at')} != '' AND ${col('publish_at')} <= ?))`,
+    params: [nowIso, nowIso],
+  };
+}
+
+async function recordAuditLogD1(
+  db: D1Database,
+  entry: {
+    actorUsername: string;
+    actorDisplayName?: string;
+    actionType: string;
+    entityType: string;
+    entityId?: string | number;
+    entityTitle?: string;
+    details?: string;
+  }
+): Promise<void> {
+  try {
+    const flagRow = await db
+      .prepare(`SELECT value FROM platform_settings WHERE key = 'audit_log_enabled'`)
+      .first<{ value: string }>();
+    if (flagRow?.value === '0') return;
+    await db
+      .prepare(
+        `INSERT INTO audit_logs (actor_username, actor_display_name, action_type, entity_type, entity_id, entity_title, details)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        entry.actorUsername.slice(0, 80),
+        (entry.actorDisplayName || entry.actorUsername).slice(0, 100),
+        entry.actionType.slice(0, 40),
+        entry.entityType.slice(0, 40),
+        String(entry.entityId ?? '').slice(0, 80),
+        (entry.entityTitle || '').slice(0, 160),
+        (entry.details || '').slice(0, 320)
+      )
+      .run();
+  } catch {
+    // non-fatal
+  }
 }
 
 function mapWorkRow(row: Record<string, unknown>): WorkItem {
@@ -841,6 +998,9 @@ function mapWorkRow(row: Record<string, unknown>): WorkItem {
     grade_level: String(row.grade_level || ''),
     class_section: String(row.class_section || ''),
     publish_date: String(row.publish_date || ''),
+    publish_at: String(row.publish_at || ''),
+    series_id: String(row.series_id || ''),
+    series_order: Number(row.series_order || 1),
     content_type: row.content_type as ContentType,
     source_method: row.source_method as SourceMethod,
     original_url: String(row.original_url || ''),
@@ -865,8 +1025,11 @@ function mapWorkRow(row: Record<string, unknown>): WorkItem {
     embed_note: String(row.embed_note || ''),
     views_count: Number(row.views_count || 0),
     likes_count: Number(row.likes_count || 0),
+    comments_count: row.comments_count !== undefined ? Number(row.comments_count || 0) : undefined,
     sort_order: Number(row.sort_order || 0),
     is_sample: Boolean(row.is_sample),
+    created_by: String(row.created_by || ''),
+    approved_by: String(row.approved_by || ''),
     created_at: String(row.created_at || ''),
     updated_at: String(row.updated_at || ''),
   };
@@ -928,6 +1091,7 @@ async function getSettingsD1(db: D1Database): Promise<PlatformSettings> {
 }
 
 async function getPublicSiteStatsD1(db: D1Database): Promise<PublicSiteStats> {
+  const vis = buildPublicWorkVisibilitySqlD1('');
   const [visitRow, viewsRow] = await Promise.all([
     db
       .prepare(`
@@ -939,7 +1103,8 @@ async function getPublicSiteStatsD1(db: D1Database): Promise<PublicSiteStats> {
       `)
       .first<Record<string, number>>(),
     db
-      .prepare(`SELECT COALESCE(SUM(views_count), 0) AS total_work_views FROM work_items WHERE status = 'published'`)
+      .prepare(`SELECT COALESCE(SUM(views_count), 0) AS total_work_views FROM work_items WHERE ${vis.sql}`)
+      .bind(...vis.params)
       .first<Record<string, number>>(),
   ]);
   return {
@@ -951,17 +1116,19 @@ async function getPublicSiteStatsD1(db: D1Database): Promise<PublicSiteStats> {
 }
 
 async function getCategoriesD1(db: D1Database, publishedOnly: boolean): Promise<Category[]> {
+  const vis = buildPublicWorkVisibilitySqlD1('');
   const [{ results: catRows = [] }, { results: workRows = [] }] = await Promise.all([
     db
       .prepare(`SELECT * FROM categories ORDER BY parent_id IS NOT NULL ASC, sort_order ASC, id ASC`)
       .all<Record<string, unknown>>(),
-    db
-      .prepare(
-        publishedOnly
-          ? `SELECT id, category_id, subcategory_id, extra_category_ids FROM work_items WHERE status = 'published'`
-          : `SELECT id, category_id, subcategory_id, extra_category_ids FROM work_items`
-      )
-      .all<Record<string, unknown>>(),
+    (publishedOnly
+      ? db
+          .prepare(
+            `SELECT id, category_id, subcategory_id, extra_category_ids FROM work_items WHERE ${vis.sql} AND embed_status != 'blocked'`
+          )
+          .bind(...vis.params)
+      : db.prepare(`SELECT id, category_id, subcategory_id, extra_category_ids FROM work_items`)
+    ).all<Record<string, unknown>>(),
   ]);
 
   const parentById = new Map<number, number | null>();
@@ -1082,9 +1249,12 @@ async function queryWorksD1(
   orderBy: string,
   limit?: number
 ): Promise<WorkItem[]> {
-  const limitSql = typeof limit === 'number' ? `LIMIT ${Math.max(1, Math.min(100, limit))}` : '';
+  const limitSql = typeof limit === 'number' ? `LIMIT ${Math.max(1, Math.min(200, limit))}` : '';
   const sql = `
-    SELECT w.*, c.name AS category_name, sc.name AS subcategory_name
+    SELECT w.*,
+           c.name AS category_name,
+           sc.name AS subcategory_name,
+           (SELECT COUNT(*) FROM work_comments wc WHERE wc.work_id = w.id AND wc.status = 'approved') AS comments_count
     FROM work_items w
     LEFT JOIN categories c ON c.id = w.category_id
     LEFT JOIN categories sc ON sc.id = w.subcategory_id
@@ -1270,6 +1440,14 @@ function hasPermissionD1(access: VerifiedAdminAccessD1, perm: AdminPermission): 
   return access.isPrimary || access.permissions.includes(perm);
 }
 
+function hasAnyPermissionD1(access: VerifiedAdminAccessD1, perms: AdminPermission[]): boolean {
+  return access.isPrimary || perms.some((p) => access.permissions.includes(p));
+}
+
+function isAssistantTeacherOnlyD1(access: VerifiedAdminAccessD1): boolean {
+  return !hasPermissionD1(access, 'manage_works') && hasPermissionD1(access, 'submit_pending_works');
+}
+
 function sanitizeWorkPayloadEdge(body: Record<string, unknown>) {
   const title = typeof body.title === 'string' ? body.title.trim() : '';
   const originalUrl = typeof body.original_url === 'string' ? body.original_url.trim() : '';
@@ -1324,6 +1502,28 @@ function sanitizeWorkPayloadEdge(body: Record<string, unknown>) {
       ? body.publish_date.trim()
       : new Date().toISOString().slice(0, 10);
 
+  const status: PublishStatus = VALID_STATUSES.includes(body.status as PublishStatus)
+    ? (body.status as PublishStatus)
+    : 'draft';
+
+  let publishAt = '';
+  const rawPublishAt = typeof body.publish_at === 'string' ? body.publish_at.trim() : '';
+  if (rawPublishAt) {
+    const dt = new Date(rawPublishAt);
+    if (Number.isNaN(dt.getTime())) {
+      return { error: 'تاريخ ووقت النشر المجدول غير صالح.' } as const;
+    }
+    publishAt = dt.toISOString();
+  }
+  if (status === 'scheduled' && !publishAt) {
+    return { error: 'يرجى تحديد تاريخ وساعة مستقبلية عند اختيار النشر المجدول.' } as const;
+  }
+
+  const seriesId = typeof body.series_id === 'string' ? body.series_id.trim().slice(0, 60) : '';
+  const rawSeriesOrder = Number(body.series_order);
+  const seriesOrder =
+    Number.isFinite(rawSeriesOrder) && rawSeriesOrder >= 1 ? Math.floor(rawSeriesOrder) : 1;
+
   const introAudioRaw = typeof body.intro_audio_url === 'string' ? body.intro_audio_url.trim() : '';
   if (introAudioRaw && !isSafeUrl(introAudioRaw)) {
     return { error: 'رابط المقدمة الصوتية غير صالح (يجب أن يبدأ بـ https:// أو http://).' } as const;
@@ -1337,6 +1537,9 @@ function sanitizeWorkPayloadEdge(body: Record<string, unknown>) {
       grade_level: typeof body.grade_level === 'string' ? body.grade_level.trim() : '',
       class_section: typeof body.class_section === 'string' ? body.class_section.trim() : '',
       publish_date: publishDate,
+      publish_at: publishAt,
+      series_id: seriesId,
+      series_order: seriesOrder,
       content_type: contentType,
       source_method: sourceMethod,
       original_url: originalUrl,
@@ -1354,7 +1557,7 @@ function sanitizeWorkPayloadEdge(body: Record<string, unknown>) {
       subcategory_id: validSubId,
       extra_category_ids: JSON.stringify(extraCategoryIds),
       keywords: typeof body.keywords === 'string' ? body.keywords.trim() : '',
-      status: VALID_STATUSES.includes(body.status as PublishStatus) ? (body.status as PublishStatus) : 'draft',
+      status,
       featured: body.featured ? 1 : 0,
       embed_status: body.embed_status === 'warning' || body.embed_status === 'blocked' ? body.embed_status : 'ok',
       embed_note: typeof body.embed_note === 'string' ? body.embed_note.trim() : '',
@@ -1668,13 +1871,14 @@ export async function onRequest(context: EventContext): Promise<Response> {
 
   // Public bootstrap
   if (method === 'GET' && path === '/api/public/bootstrap') {
+    const vis = buildPublicWorkVisibilitySqlD1('w.');
     const [settings, categories, siteStats, latest, mostViewed, featured] = await Promise.all([
       getSettingsD1(db),
       getCategoriesD1(db, true),
       getPublicSiteStatsD1(db),
-      queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked'`, [], CUSTOM_WORK_ORDER_SQL, 8),
-      queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked'`, [], 'w.views_count DESC, w.id DESC', 8),
-      queryWorksD1(db, `WHERE w.status = 'published' AND w.featured = 1 AND w.embed_status != 'blocked'`, [], CUSTOM_WORK_ORDER_SQL, 8),
+      queryWorksD1(db, `WHERE ${vis.sql} AND w.embed_status != 'blocked'`, [...vis.params], CUSTOM_WORK_ORDER_SQL, 8),
+      queryWorksD1(db, `WHERE ${vis.sql} AND w.embed_status != 'blocked'`, [...vis.params], 'w.views_count DESC, w.id DESC', 8),
+      queryWorksD1(db, `WHERE ${vis.sql} AND w.featured = 1 AND w.embed_status != 'blocked'`, [...vis.params], CUSTOM_WORK_ORDER_SQL, 8),
     ]);
 
     const radioIds = getCornerIdsFromList(categories, 'audio');
@@ -1689,16 +1893,16 @@ export async function onRequest(context: EventContext): Promise<Response> {
 
     const [radioCorner, artCorner, videoCorner, projectCorner, globalAudioIntros] = await Promise.all([
       radioIds.length
-        ? queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${radioFilter.sql}`, radioFilter.params, CUSTOM_WORK_ORDER_SQL, 8)
+        ? queryWorksD1(db, `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND ${radioFilter.sql}`, [...vis.params, ...radioFilter.params], CUSTOM_WORK_ORDER_SQL, 8)
         : Promise.resolve([]),
       artIds.length
-        ? queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${artFilter.sql}`, artFilter.params, CUSTOM_WORK_ORDER_SQL, 8)
+        ? queryWorksD1(db, `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND ${artFilter.sql}`, [...vis.params, ...artFilter.params], CUSTOM_WORK_ORDER_SQL, 8)
         : Promise.resolve([]),
       videoIds.length
-        ? queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${videoFilter.sql}`, videoFilter.params, CUSTOM_WORK_ORDER_SQL, 8)
+        ? queryWorksD1(db, `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND ${videoFilter.sql}`, [...vis.params, ...videoFilter.params], CUSTOM_WORK_ORDER_SQL, 8)
         : Promise.resolve([]),
       projectIds.length
-        ? queryWorksD1(db, `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${projectFilter.sql}`, projectFilter.params, CUSTOM_WORK_ORDER_SQL, 8)
+        ? queryWorksD1(db, `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND ${projectFilter.sql}`, [...vis.params, ...projectFilter.params], CUSTOM_WORK_ORDER_SQL, 8)
         : Promise.resolve([]),
       (settings.global_audio_intro_url || '').trim()
         ? resolveMultiAudioSourceEntries(settings.global_audio_intro_url, 'مقدمة صوتية')
@@ -1719,6 +1923,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
   // Public Radio Feed & M3U Playlist
   if (method === 'GET' && (path === '/api/public/radio' || path === '/api/public/radio.m3u')) {
     const settings = await getSettingsD1(db);
+    const vis = buildPublicWorkVisibilitySqlD1('w.');
     const includeVideo = isSettingEnabled(settings.radio_include_video_as_audio);
     const hasExternalSource = parseMultiUrlInput(settings.radio_gdrive_audio_url).length > 0;
     let workTracks: ReturnType<typeof extractRadioTracksFromWorks> = [];
@@ -1731,15 +1936,15 @@ export async function onRequest(context: EventContext): Promise<Response> {
         const radioFilter = buildCategoryFilterSqlD1(radioCatIds);
         works = await queryWorksD1(
           db,
-          `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND ${radioFilter.sql}`,
-          radioFilter.params,
+          `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND ${radioFilter.sql}`,
+          [...vis.params, ...radioFilter.params],
           CUSTOM_WORK_ORDER_SQL
         );
       } else {
         works = await queryWorksD1(
           db,
-          `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND w.content_type = 'audio'`,
-          [],
+          `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND w.content_type = 'audio'`,
+          [...vis.params],
           CUSTOM_WORK_ORDER_SQL
         );
       }
@@ -1766,6 +1971,40 @@ export async function onRequest(context: EventContext): Promise<Response> {
       });
     }
 
+    const approvedTickerExtras: RadioTickerExtra[] = [];
+    if (isSettingEnabled(settings.radio_ticker_include_requests)) {
+      const { results: reqRows = [] } = await db
+        .prepare(
+          `SELECT sender_name, request_type, target_person, message FROM radio_requests WHERE status = 'approved' ORDER BY id DESC LIMIT 8`
+        )
+        .all<{ sender_name: string; request_type: string; target_person: string; message: string }>();
+      for (const r of reqRows) {
+        const prefix =
+          r.request_type === 'dedication'
+            ? `💌 إهداء من ${r.sender_name}${r.target_person ? ` إلى ${r.target_person}` : ''}:`
+            : `💡 اقتراح إذاعي من ${r.sender_name}:`;
+        approvedTickerExtras.push({ text: `${prefix} ${r.message}`, source: 'request' });
+      }
+    }
+    if (isSettingEnabled(settings.radio_ticker_include_comments) && isSettingEnabled(settings.comments_enabled)) {
+      const { results: commentRows = [] } = await db
+        .prepare(
+          `SELECT wc.author_name, wc.message, w.title AS work_title
+           FROM work_comments wc
+           JOIN work_items w ON w.id = wc.work_id
+           WHERE wc.status = 'approved' AND ${vis.sql}
+           ORDER BY wc.id DESC LIMIT 8`
+        )
+        .bind(...vis.params)
+        .all<{ author_name: string; message: string; work_title: string }>();
+      for (const c of commentRows) {
+        approvedTickerExtras.push({
+          text: `🌟 تشجيع من ${c.author_name} حول «${c.work_title}»: ${c.message}`,
+          source: 'comment',
+        });
+      }
+    }
+
     return jsonResponse({
       station: {
         name: settings.radio_station_name,
@@ -1787,7 +2026,10 @@ export async function onRequest(context: EventContext): Promise<Response> {
         shuffle_enabled: isSettingEnabled(settings.radio_shuffle_enabled),
         show_visualizer: isSettingEnabled(settings.radio_show_visualizer),
         include_video_as_audio: includeVideo,
+        ticker_include_requests: isSettingEnabled(settings.radio_ticker_include_requests),
+        ticker_include_comments: isSettingEnabled(settings.radio_ticker_include_comments),
       },
+      approvedTickerExtras,
       tracks,
       jingles,
       total: tracks.length,
@@ -1866,12 +2108,14 @@ export async function onRequest(context: EventContext): Promise<Response> {
     const categoryId = url.searchParams.get('categoryId') ? Number(url.searchParams.get('categoryId')) : null;
     const contentType = (url.searchParams.get('contentType') || '').trim();
     const gradeLevel = (url.searchParams.get('gradeLevel') || '').trim();
+    const seriesId = (url.searchParams.get('seriesId') || '').trim();
     const dateFrom = (url.searchParams.get('dateFrom') || '').trim();
     const dateTo = (url.searchParams.get('dateTo') || '').trim();
     const sort = (url.searchParams.get('sort') || 'custom').trim();
 
-    const conditions = [`w.status = 'published'`, `w.embed_status != 'blocked'`];
-    const params: unknown[] = [];
+    const vis = buildPublicWorkVisibilitySqlD1('w.');
+    const conditions = [vis.sql, `w.embed_status != 'blocked'`];
+    const params: unknown[] = [...vis.params];
 
     if (q) {
       conditions.push(`(w.title LIKE ? OR w.description LIKE ? OR w.student_name LIKE ? OR w.keywords LIKE ?)`);
@@ -1891,6 +2135,10 @@ export async function onRequest(context: EventContext): Promise<Response> {
       conditions.push(`w.grade_level = ?`);
       params.push(gradeLevel);
     }
+    if (seriesId) {
+      conditions.push(`w.series_id = ?`);
+      params.push(seriesId);
+    }
     if (dateFrom) {
       conditions.push(`w.publish_date >= ?`);
       params.push(dateFrom);
@@ -1909,13 +2157,194 @@ export async function onRequest(context: EventContext): Promise<Response> {
     return jsonResponse({ items });
   }
 
-  // Public single work + view / like counters
+  // Public Series / Playlists
+  if (method === 'GET' && path === '/api/public/series') {
+    const settings = await getSettingsD1(db);
+    if (!isSettingEnabled(settings.series_enabled)) {
+      return jsonResponse({ enabled: false, items: [] });
+    }
+    const seriesList = parseSeriesItemsJson(settings.series_items_json).filter((s) => s.enabled);
+    const vis = buildPublicWorkVisibilitySqlD1('w.');
+    const allWorks = await queryWorksD1(
+      db,
+      `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND w.series_id != ''`,
+      [...vis.params],
+      'w.series_order ASC, w.id ASC'
+    );
+    const items = seriesList.map((series) => ({
+      ...series,
+      works: allWorks.filter((w) => w.series_id === series.id),
+    }));
+    return jsonResponse({ enabled: true, items });
+  }
+
+  // Public School Clubs
+  if (method === 'GET' && path === '/api/public/clubs') {
+    const settings = await getSettingsD1(db);
+    if (!isSettingEnabled(settings.clubs_enabled)) {
+      return jsonResponse({ enabled: false, items: [] });
+    }
+    const clubs = parseClubsListJson(settings.clubs_list_json).filter((c) => c.enabled);
+    const vis = buildPublicWorkVisibilitySqlD1('w.');
+    const allWorks = await queryWorksD1(
+      db,
+      `WHERE ${vis.sql} AND w.embed_status != 'blocked'`,
+      [...vis.params],
+      CUSTOM_WORK_ORDER_SQL
+    );
+    const items = clubs.map((club) => ({
+      ...club,
+      works: allWorks.filter((w) => doesWorkMatchClub(w, club)),
+    }));
+    return jsonResponse({ enabled: true, items });
+  }
+
+  // Public Competitions & Voting
+  if (method === 'GET' && path === '/api/public/competitions') {
+    const settings = await getSettingsD1(db);
+    if (!isSettingEnabled(settings.competitions_enabled)) {
+      return jsonResponse({ enabled: false, items: [] });
+    }
+    const voterIdRaw = (url.searchParams.get('voterId') || '').trim().slice(0, 80);
+    const voterHash = voterIdRaw ? toHex(await sha256Bytes(voterIdRaw)).slice(0, 48) : '';
+    const competitions = parseCompetitionsJson(settings.competitions_json).filter((c) => c.enabled);
+    const vis = buildPublicWorkVisibilitySqlD1('w.');
+    const [allWorks, voteCountsRes, userVotesRes] = await Promise.all([
+      queryWorksD1(db, `WHERE ${vis.sql} AND w.embed_status != 'blocked'`, [...vis.params], CUSTOM_WORK_ORDER_SQL),
+      db
+        .prepare(`SELECT competition_id, work_id, COUNT(*) AS cnt FROM competition_votes GROUP BY competition_id, work_id`)
+        .all<{ competition_id: string; work_id: number; cnt: number }>(),
+      voterHash
+        ? db
+            .prepare(`SELECT competition_id, work_id FROM competition_votes WHERE voter_hash = ?`)
+            .bind(voterHash)
+            .all<{ competition_id: string; work_id: number }>()
+        : Promise.resolve({ results: [] as Array<{ competition_id: string; work_id: number }> }),
+    ]);
+
+    const workById = new Map<number, WorkItem>(allWorks.map((w) => [w.id, w]));
+    const votesMap = new Map<string, Map<number, number>>();
+    for (const r of voteCountsRes.results || []) {
+      let compMap = votesMap.get(r.competition_id);
+      if (!compMap) {
+        compMap = new Map<number, number>();
+        votesMap.set(r.competition_id, compMap);
+      }
+      compMap.set(Number(r.work_id), Number(r.cnt));
+    }
+    const userVotes = new Map<string, number>();
+    for (const ur of userVotesRes.results || []) {
+      userVotes.set(ur.competition_id, Number(ur.work_id));
+    }
+
+    const items: CompetitionPublicView[] = competitions.map((comp) => {
+      const compVotes = votesMap.get(comp.id);
+      const nominees = comp.work_ids
+        .map((wid) => workById.get(wid))
+        .filter((w): w is WorkItem => Boolean(w))
+        .map((work) => ({ work, votes: compVotes?.get(work.id) || 0 }))
+        .sort((a, b) => b.votes - a.votes || a.work.id - b.work.id);
+      return {
+        ...comp,
+        total_votes: nominees.reduce((sum, n) => sum + n.votes, 0),
+        user_voted_work_id: userVotes.get(comp.id) ?? null,
+        nominees,
+      };
+    });
+    return jsonResponse({ enabled: true, items });
+  }
+
+  const compVoteMatch = path.match(/^\/api\/public\/competitions\/([^/]+)\/vote$/);
+  if (method === 'POST' && compVoteMatch) {
+    const settings = await getSettingsD1(db);
+    if (!isSettingEnabled(settings.competitions_enabled) || !isSettingEnabled(settings.competitions_allow_voting)) {
+      return jsonResponse({ error: 'التصويت التفاعلي مغلق حالياً من الإعدادات.' }, 403);
+    }
+    const competitionId = decodeURIComponent(compVoteMatch[1] || '').trim().slice(0, 60);
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const workId = Number(body.work_id);
+    const clientVisitorId = typeof body.voter_id === 'string' ? body.voter_id.trim().slice(0, 80) : '';
+    if (!competitionId || !Number.isInteger(workId) || workId <= 0) {
+      return jsonResponse({ error: 'بيانات التصويت غير صالحة.' }, 400);
+    }
+    const competitions = parseCompetitionsJson(settings.competitions_json);
+    const comp = competitions.find((c) => c.id === competitionId && c.enabled);
+    if (!comp) return jsonResponse({ error: 'المسابقة غير موجودة أو غير مفعلة.' }, 404);
+    if (comp.status !== 'active') return jsonResponse({ error: 'هذه المسابقة ليست مفتوحة للتصويت حالياً.' }, 400);
+    if (!comp.work_ids.includes(workId)) {
+      return jsonResponse({ error: 'الإنتاج المحدد غير مرشح ضمن هذه المسابقة.' }, 400);
+    }
+
+    const voterSeed =
+      clientVisitorId ||
+      `${request.headers.get('cf-connecting-ip') || 'anon'}::${(request.headers.get('user-agent') || '').slice(0, 80)}`;
+    const voterHash = toHex(await sha256Bytes(voterSeed)).slice(0, 48);
+    const existing = await db
+      .prepare(`SELECT id, work_id FROM competition_votes WHERE competition_id = ? AND voter_hash = ?`)
+      .bind(competitionId, voterHash)
+      .first<{ id: number; work_id: number }>();
+    if (existing) {
+      return jsonResponse(
+        { error: 'تم تسجيل تصويتك مسبقاً في هذه المسابقة من نفس المتصفح.', voted_work_id: Number(existing.work_id) },
+        409
+      );
+    }
+    await db
+      .prepare(`INSERT INTO competition_votes (competition_id, work_id, voter_hash) VALUES (?, ?, ?)`)
+      .bind(competitionId, workId, voterHash)
+      .run();
+    return jsonResponse(
+      { ok: true, competition_id: competitionId, voted_work_id: workId, message: 'تم تسجيل صوتك التشجيعي بنجاح! شكراً لمشاركتك.' },
+      201
+    );
+  }
+
+  // Public single work + comments / series / clubs + view / like counters
+  const workCommentsMatch = path.match(/^\/api\/public\/works\/(\d+)\/comments$/);
+  if (method === 'POST' && workCommentsMatch) {
+    const settings = await getSettingsD1(db);
+    if (!isSettingEnabled(settings.comments_enabled)) {
+      return jsonResponse({ error: 'تم تعطيل التعليقات التشجيعية حالياً من إعدادات المنصة.' }, 403);
+    }
+    const id = Number(workCommentsMatch[1]);
+    const vis = buildPublicWorkVisibilitySqlD1('');
+    const exists = await db
+      .prepare(`SELECT id FROM work_items WHERE id = ? AND ${vis.sql}`)
+      .bind(id, ...vis.params)
+      .first<{ id: number }>();
+    if (!exists) return jsonResponse({ error: 'الإنتاج المطلوب غير موجود أو غير منشور حالياً.' }, 404);
+
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const authorName = typeof body.author_name === 'string' ? body.author_name.trim().slice(0, 80) : '';
+    const authorRole = typeof body.author_role === 'string' ? body.author_role.trim().slice(0, 60) : '';
+    const message = typeof body.message === 'string' ? body.message.trim().slice(0, 450) : '';
+    if (authorName.length < 2) return jsonResponse({ error: 'يرجى كتابة الاسم (حرفان على الأقل).' }, 400);
+    if (message.length < 3) return jsonResponse({ error: 'يرجى كتابة العبارة التشجيعية (3 أحرف على الأقل).' }, 400);
+
+    const res = await db
+      .prepare(
+        `INSERT INTO work_comments (work_id, author_name, author_role, message, status)
+         VALUES (?, ?, ?, ?, 'pending')`
+      )
+      .bind(id, authorName, authorRole, message)
+      .run();
+    return jsonResponse(
+      {
+        ok: true,
+        id: res.meta?.last_row_id,
+        message: 'تم إرسال رسالتك التشجيعية بنجاح، وستظهر مباشرة بعد مراجعتها واعتمادها من الإدارة.',
+      },
+      201
+    );
+  }
+
   const workLikeMatch = path.match(/^\/api\/public\/works\/(\d+)\/like$/);
   if (method === 'POST' && workLikeMatch) {
     const id = Number(workLikeMatch[1]);
+    const vis = buildPublicWorkVisibilitySqlD1('');
     await db
-      .prepare(`UPDATE work_items SET likes_count = likes_count + 1 WHERE id = ? AND status = 'published'`)
-      .bind(id)
+      .prepare(`UPDATE work_items SET likes_count = likes_count + 1 WHERE id = ? AND ${vis.sql}`)
+      .bind(id, ...vis.params)
       .run();
     const row = await db
       .prepare('SELECT likes_count FROM work_items WHERE id = ?')
@@ -1927,9 +2356,10 @@ export async function onRequest(context: EventContext): Promise<Response> {
   const workViewMatch = path.match(/^\/api\/public\/works\/(\d+)\/view$/);
   if (method === 'POST' && workViewMatch) {
     const id = Number(workViewMatch[1]);
+    const vis = buildPublicWorkVisibilitySqlD1('');
     await db
-      .prepare(`UPDATE work_items SET views_count = views_count + 1 WHERE id = ? AND status = 'published'`)
-      .bind(id)
+      .prepare(`UPDATE work_items SET views_count = views_count + 1 WHERE id = ? AND ${vis.sql}`)
+      .bind(id, ...vis.params)
       .run();
     const row = await db
       .prepare('SELECT views_count FROM work_items WHERE id = ?')
@@ -1941,10 +2371,12 @@ export async function onRequest(context: EventContext): Promise<Response> {
   const workSingleMatch = path.match(/^\/api\/public\/works\/(\d+)$/);
   if (method === 'GET' && workSingleMatch) {
     const id = Number(workSingleMatch[1]);
+    const settings = await getSettingsD1(db);
+    const vis = buildPublicWorkVisibilitySqlD1('w.');
     const items = await queryWorksD1(
       db,
-      `WHERE w.id = ? AND w.status = 'published' AND w.embed_status != 'blocked'`,
-      [id],
+      `WHERE w.id = ? AND ${vis.sql} AND w.embed_status != 'blocked'`,
+      [id, ...vis.params],
       'w.id DESC',
       1
     );
@@ -1952,14 +2384,55 @@ export async function onRequest(context: EventContext): Promise<Response> {
     const item = items[0];
     const relIds = [item.category_id, ...(item.subcategory_id ? [item.subcategory_id] : []), ...item.extra_category_ids];
     const relFilter = buildCategoryFilterSqlD1(relIds);
-    const related = await queryWorksD1(
-      db,
-      `WHERE w.id != ? AND w.status = 'published' AND w.embed_status != 'blocked' AND ${relFilter.sql}`,
-      [item.id, ...relFilter.params],
-      'w.views_count DESC, w.publish_date DESC',
-      4
-    );
-    return jsonResponse({ item, related });
+    const commentLimitRaw = Number(settings.comments_limit);
+    const commentLimit = Number.isFinite(commentLimitRaw)
+      ? Math.max(1, Math.min(50, Math.floor(commentLimitRaw)))
+      : 20;
+
+    let seriesInfo: ReturnType<typeof parseSeriesItemsJson>[number] | null = null;
+    if (item.series_id && isSettingEnabled(settings.series_enabled)) {
+      seriesInfo = parseSeriesItemsJson(settings.series_items_json).find((s) => s.id === item.series_id && s.enabled) || null;
+    }
+
+    const [related, commentsRes, seriesWorks] = await Promise.all([
+      queryWorksD1(
+        db,
+        `WHERE w.id != ? AND ${vis.sql} AND w.embed_status != 'blocked' AND ${relFilter.sql}`,
+        [item.id, ...vis.params, ...relFilter.params],
+        'w.views_count DESC, w.publish_date DESC',
+        4
+      ),
+      isSettingEnabled(settings.comments_enabled)
+        ? db
+            .prepare(
+              `SELECT id, work_id, author_name, author_role, message, status, admin_note, created_at
+               FROM work_comments WHERE work_id = ? AND status = 'approved' ORDER BY id DESC LIMIT ?`
+            )
+            .bind(item.id, commentLimit)
+            .all<WorkCommentItem>()
+        : Promise.resolve({ results: [] as WorkCommentItem[] }),
+      seriesInfo
+        ? queryWorksD1(
+            db,
+            `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND w.series_id = ?`,
+            [...vis.params, item.series_id || ''],
+            'w.series_order ASC, w.id ASC'
+          )
+        : Promise.resolve([] as WorkItem[]),
+    ]);
+
+    const matchingClubs = isSettingEnabled(settings.clubs_enabled)
+      ? parseClubsListJson(settings.clubs_list_json).filter((c) => c.enabled && doesWorkMatchClub(item, c))
+      : [];
+
+    return jsonResponse({
+      item,
+      related,
+      comments: commentsRes.results || [],
+      seriesInfo,
+      seriesWorks,
+      matchingClubs,
+    });
   }
 
   // Public Student Portfolio & Honor Roll
@@ -1973,10 +2446,11 @@ export async function onRequest(context: EventContext): Promise<Response> {
     const limit = Number.isFinite(limitRaw) ? Math.max(3, Math.min(24, Math.floor(limitRaw))) : 6;
     const studentNameQuery = (url.searchParams.get('name') || '').trim();
 
+    const vis = buildPublicWorkVisibilitySqlD1('w.');
     const allWorks = await queryWorksD1(
       db,
-      `WHERE w.status = 'published' AND w.embed_status != 'blocked' AND TRIM(w.student_name) != ''`,
-      [],
+      `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND TRIM(w.student_name) != ''`,
+      [...vis.params],
       'w.publish_date DESC, w.id DESC'
     );
 
@@ -2283,7 +2757,10 @@ export async function onRequest(context: EventContext): Promise<Response> {
     }
 
     if (method === 'GET' && path === '/api/admin/stats') {
-      const [counts, latestItems, siteStats] = await Promise.all([
+      const assistantOnly = isAssistantTeacherOnlyD1(auth);
+      const whereOwn = assistantOnly ? `WHERE created_by = ?` : '';
+      const ownParams = assistantOnly ? [auth.username] : [];
+      const [counts, pendingCommentsRow, latestItems, siteStats] = await Promise.all([
         db
           .prepare(`
             SELECT
@@ -2296,11 +2773,21 @@ export async function onRequest(context: EventContext): Promise<Response> {
               SUM(CASE WHEN content_type = 'presentation' THEN 1 ELSE 0 END) AS total_presentations,
               SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END) AS published_count,
               SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS draft_count,
-              COALESCE(SUM(views_count), 0) AS total_views
+              SUM(CASE WHEN status = 'pending_review' THEN 1 ELSE 0 END) AS pending_review_count,
+              SUM(CASE WHEN status = 'scheduled' THEN 1 ELSE 0 END) AS scheduled_count,
+              COALESCE(SUM(views_count), 0) AS total_views,
+              COALESCE(SUM(likes_count), 0) AS total_likes
             FROM work_items
+            ${whereOwn}
           `)
+          .bind(...ownParams)
           .first<Record<string, number>>(),
-        queryWorksD1(db, '', [], 'w.created_at DESC, w.id DESC', 6),
+        db
+          .prepare(`SELECT COUNT(*) AS cnt FROM work_comments WHERE status = 'pending'`)
+          .first<{ cnt: number }>(),
+        assistantOnly
+          ? queryWorksD1(db, 'WHERE w.created_by = ?', [auth.username], 'w.created_at DESC, w.id DESC', 6)
+          : queryWorksD1(db, '', [], 'w.created_at DESC, w.id DESC', 6),
         getPublicSiteStatsD1(db),
       ]);
       return jsonResponse({
@@ -2313,7 +2800,11 @@ export async function onRequest(context: EventContext): Promise<Response> {
         total_presentations: Number(counts?.total_presentations || 0),
         published_count: Number(counts?.published_count || 0),
         draft_count: Number(counts?.draft_count || 0),
+        pending_review_count: Number(counts?.pending_review_count || 0),
+        scheduled_count: Number(counts?.scheduled_count || 0),
+        pending_comments_count: Number(pendingCommentsRow?.cnt || 0),
         total_views: Number(counts?.total_views || 0),
+        total_likes: Number(counts?.total_likes || 0),
         total_site_visits: siteStats.total_site_visits,
         today_site_visits: siteStats.today_site_visits,
         unique_visitors: siteStats.unique_visitors,
@@ -2329,6 +2820,13 @@ export async function onRequest(context: EventContext): Promise<Response> {
         db.prepare('DELETE FROM platform_visits'),
         db.prepare('UPDATE work_items SET views_count = 0'),
       ]);
+      await recordAuditLogD1(db, {
+        actorUsername: auth.username,
+        actorDisplayName: auth.displayName,
+        actionType: 'reset_stats',
+        entityType: 'system',
+        entityTitle: 'إحصائيات الزوار والمشاهدات',
+      });
       return jsonResponse({ ok: true });
     }
 
@@ -2365,13 +2863,22 @@ export async function onRequest(context: EventContext): Promise<Response> {
         }
 
         const hash = await hashPasswordWeb(password);
-        await db
+        const res = await db
           .prepare(
             `INSERT INTO admin_users (username, password_hash, display_name, permissions_json, is_active, is_primary)
              VALUES (?, ?, ?, ?, ?, 0)`
           )
           .bind(username, hash, displayName || username, JSON.stringify(permissions), isActive ? 1 : 0)
           .run();
+        await recordAuditLogD1(db, {
+          actorUsername: auth.username,
+          actorDisplayName: auth.displayName,
+          actionType: 'create',
+          entityType: 'user',
+          entityId: res.meta?.last_row_id,
+          entityTitle: displayName || username,
+          details: `الصلاحيات: ${permissions.join(', ')}`,
+        });
         return jsonResponse({ users: await listAdminUsersD1(db) }, 201);
       }
     }
@@ -2434,6 +2941,15 @@ export async function onRequest(context: EventContext): Promise<Response> {
           stmts.push(db.prepare('DELETE FROM admin_sessions WHERE username = ?').bind(existing.username));
         }
         await db.batch(stmts);
+        await recordAuditLogD1(db, {
+          actorUsername: auth.username,
+          actorDisplayName: auth.displayName,
+          actionType: 'update',
+          entityType: 'user',
+          entityId: id,
+          entityTitle: nextDisplayName || existing.username,
+          details: nextActive ? `الصلاحيات: ${nextPermissions.join(', ')}` : 'تم تعطيل الحساب',
+        });
         return jsonResponse({ users: await listAdminUsersD1(db) });
       }
 
@@ -2448,12 +2964,20 @@ export async function onRequest(context: EventContext): Promise<Response> {
           db.prepare('DELETE FROM admin_sessions WHERE username = ?').bind(existing.username),
           db.prepare('DELETE FROM admin_users WHERE id = ?').bind(id),
         ]);
+        await recordAuditLogD1(db, {
+          actorUsername: auth.username,
+          actorDisplayName: auth.displayName,
+          actionType: 'delete',
+          entityType: 'user',
+          entityId: id,
+          entityTitle: existing.username,
+        });
         return jsonResponse({ users: await listAdminUsersD1(db) });
       }
     }
 
     if (method === 'POST' && path === '/api/admin/inspect-link') {
-      if (!hasPermissionD1(auth, 'manage_works')) {
+      if (!hasAnyPermissionD1(auth, ['manage_works', 'submit_pending_works'])) {
         return jsonResponse({ error: 'ليس لديك صلاحية تنفيذ هذه المهمة.' }, 403);
       }
       const body = (await request.json().catch(() => ({}))) as {
@@ -2467,7 +2991,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
     }
 
     if (method === 'GET' && path === '/api/admin/works') {
-      if (!hasPermissionD1(auth, 'manage_works')) {
+      if (!hasAnyPermissionD1(auth, ['manage_works', 'submit_pending_works'])) {
         return jsonResponse({ error: 'ليس لديك صلاحية إدارة المحتويات.' }, 403);
       }
       const q = (url.searchParams.get('q') || '').trim();
@@ -2478,6 +3002,10 @@ export async function onRequest(context: EventContext): Promise<Response> {
 
       const conditions: string[] = [];
       const params: unknown[] = [];
+      if (isAssistantTeacherOnlyD1(auth)) {
+        conditions.push(`w.created_by = ?`);
+        params.push(auth.username);
+      }
       if (q) {
         conditions.push(`(w.title LIKE ? OR w.student_name LIKE ? OR w.keywords LIKE ?)`);
         const like = `%${q}%`;
@@ -2530,6 +3058,13 @@ export async function onRequest(context: EventContext): Promise<Response> {
         );
       }
       await db.batch(stmts);
+      await recordAuditLogD1(db, {
+        actorUsername: auth.username,
+        actorDisplayName: auth.displayName,
+        actionType: 'reorder',
+        entityType: 'work',
+        entityTitle: `إعادة ترتيب ${orders.length} مواد`,
+      });
       return jsonResponse({ ok: true });
     }
 
@@ -2560,16 +3095,17 @@ export async function onRequest(context: EventContext): Promise<Response> {
 
       const insertSql = `
         INSERT INTO work_items (
-          title, description, student_name, grade_level, class_section, publish_date,
+          title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
           content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
           thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
-          status, featured, embed_status, embed_note, sort_order, is_sample
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+          status, featured, embed_status, embed_note, sort_order, created_by, approved_by, is_sample
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
       `;
 
       const stmts = prepared.map((entry) => {
         const d = entry.data;
         const effectiveOrder = d.sort_order > 0 ? d.sort_order : nextOrder++;
+        const approvedBy = d.status === 'published' || d.status === 'scheduled' ? auth.username : '';
         return db
           .prepare(insertSql)
           .bind(
@@ -2579,6 +3115,9 @@ export async function onRequest(context: EventContext): Promise<Response> {
             d.grade_level,
             d.class_section,
             d.publish_date,
+            d.publish_at,
+            d.series_id,
+            d.series_order,
             d.content_type,
             d.source_method,
             d.original_url,
@@ -2596,22 +3135,37 @@ export async function onRequest(context: EventContext): Promise<Response> {
             d.featured,
             d.embed_status,
             d.embed_note,
-            effectiveOrder
+            effectiveOrder,
+            auth.username,
+            approvedBy
           );
       });
 
       await db.batch(stmts);
+      await recordAuditLogD1(db, {
+        actorUsername: auth.username,
+        actorDisplayName: auth.displayName,
+        actionType: 'bulk_import',
+        entityType: 'work',
+        entityTitle: `استيراد جماعي (${prepared.length} مادة)`,
+      });
       return jsonResponse({ inserted: prepared.length }, 201);
     }
 
     if (method === 'POST' && path === '/api/admin/works') {
-      if (!hasPermissionD1(auth, 'manage_works')) {
+      if (!hasAnyPermissionD1(auth, ['manage_works', 'submit_pending_works'])) {
         return jsonResponse({ error: 'ليس لديك صلاحية إضافة المحتويات.' }, 403);
       }
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
       const parsed = sanitizeWorkPayloadEdge(body);
       if ('error' in parsed) return jsonResponse({ error: parsed.error }, 400);
       const d = parsed.data;
+      const assistantOnly = isAssistantTeacherOnlyD1(auth);
+      const finalStatus: PublishStatus = assistantOnly ? 'pending_review' : d.status;
+      const finalFeatured = assistantOnly ? 0 : d.featured;
+      const finalPublishAt = assistantOnly ? '' : d.publish_at;
+      const approvedBy = !assistantOnly && (finalStatus === 'published' || finalStatus === 'scheduled') ? auth.username : '';
+
       let effectiveOrder = d.sort_order;
       if (effectiveOrder <= 0) {
         const maxRow = await db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM work_items').first<{ m: number }>();
@@ -2621,11 +3175,11 @@ export async function onRequest(context: EventContext): Promise<Response> {
       const res = await db
         .prepare(`
           INSERT INTO work_items (
-            title, description, student_name, grade_level, class_section, publish_date,
+            title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
             content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
             thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
-            status, featured, embed_status, embed_note, sort_order, is_sample
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+            status, featured, embed_status, embed_note, sort_order, created_by, approved_by, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
         `)
         .bind(
           d.title,
@@ -2634,6 +3188,9 @@ export async function onRequest(context: EventContext): Promise<Response> {
           d.grade_level,
           d.class_section,
           d.publish_date,
+          finalPublishAt,
+          d.series_id,
+          d.series_order,
           d.content_type,
           d.source_method,
           d.original_url,
@@ -2647,14 +3204,26 @@ export async function onRequest(context: EventContext): Promise<Response> {
           d.subcategory_id,
           d.extra_category_ids,
           d.keywords,
-          d.status,
-          d.featured,
+          finalStatus,
+          finalFeatured,
           d.embed_status,
           d.embed_note,
-          effectiveOrder
+          effectiveOrder,
+          auth.username,
+          approvedBy
         )
         .run();
-      const created = (await queryWorksD1(db, 'WHERE w.id = ?', [res.meta?.last_row_id], 'w.id DESC', 1))[0];
+      const newId = res.meta?.last_row_id;
+      const created = (await queryWorksD1(db, 'WHERE w.id = ?', [newId], 'w.id DESC', 1))[0];
+      await recordAuditLogD1(db, {
+        actorUsername: auth.username,
+        actorDisplayName: auth.displayName,
+        actionType: 'create',
+        entityType: 'work',
+        entityId: newId,
+        entityTitle: d.title,
+        details: assistantOnly ? 'رفع بواسطة أستاذ مساعد (بانتظار المراجعة)' : `الحالة: ${finalStatus}`,
+      });
       return jsonResponse({ item: created }, 201);
     }
 
@@ -2663,7 +3232,50 @@ export async function onRequest(context: EventContext): Promise<Response> {
         return jsonResponse({ error: 'ليس لديك صلاحية مسح المحتويات.' }, 403);
       }
       const res = await db.prepare('DELETE FROM work_items WHERE is_sample = 1').run();
+      await recordAuditLogD1(db, {
+        actorUsername: auth.username,
+        actorDisplayName: auth.displayName,
+        actionType: 'delete',
+        entityType: 'work',
+        entityTitle: `حذف النماذج التجريبية (${Number(res.meta?.changes || 0)})`,
+      });
       return jsonResponse({ deleted: Number(res.meta?.changes || 0) });
+    }
+
+    const adminWorkApproveMatch = path.match(/^\/api\/admin\/works\/(\d+)\/approve$/);
+    if (method === 'POST' && adminWorkApproveMatch) {
+      if (!hasPermissionD1(auth, 'manage_works')) {
+        return jsonResponse({ error: 'ليس لديك صلاحية اعتماد ونشر المحتويات.' }, 403);
+      }
+      const id = Number(adminWorkApproveMatch[1]);
+      const existing = await db.prepare('SELECT id, title FROM work_items WHERE id = ?').bind(id).first<{ id: number; title: string }>();
+      if (!existing) return jsonResponse({ error: 'المحتوى غير موجود.' }, 404);
+      const body = (await request.json().catch(() => ({}))) as { publish_at?: string };
+      const rawPublishAt = typeof body.publish_at === 'string' ? body.publish_at.trim() : '';
+      let nextStatus: PublishStatus = 'published';
+      let nextPublishAt = '';
+      if (rawPublishAt) {
+        const dt = new Date(rawPublishAt);
+        if (!Number.isNaN(dt.getTime()) && dt.getTime() > Date.now()) {
+          nextStatus = 'scheduled';
+          nextPublishAt = dt.toISOString();
+        }
+      }
+      await db
+        .prepare(`UPDATE work_items SET status = ?, publish_at = ?, approved_by = ?, updated_at = datetime('now') WHERE id = ?`)
+        .bind(nextStatus, nextPublishAt, auth.username, id)
+        .run();
+      const updated = (await queryWorksD1(db, 'WHERE w.id = ?', [id], 'w.id DESC', 1))[0];
+      await recordAuditLogD1(db, {
+        actorUsername: auth.username,
+        actorDisplayName: auth.displayName,
+        actionType: 'approve',
+        entityType: 'work',
+        entityId: id,
+        entityTitle: existing.title,
+        details: nextStatus === 'scheduled' ? `مجدول للنشر في ${nextPublishAt}` : 'تم الاعتماد والنشر الفوري',
+      });
+      return jsonResponse({ item: updated });
     }
 
     const adminWorkStatusMatch = path.match(/^\/api\/admin\/works\/(\d+)\/status$/);
@@ -2676,11 +3288,23 @@ export async function onRequest(context: EventContext): Promise<Response> {
       if (!VALID_STATUSES.includes(body.status as PublishStatus)) {
         return jsonResponse({ error: 'حالة غير صالحة.' }, 400);
       }
+      const existing = await db.prepare('SELECT id, title, approved_by FROM work_items WHERE id = ?').bind(id).first<{ id: number; title: string; approved_by: string }>();
+      if (!existing) return jsonResponse({ error: 'المحتوى غير موجود.' }, 404);
+      const nextApproved = body.status === 'published' || body.status === 'scheduled' ? auth.username : existing.approved_by;
       await db
-        .prepare(`UPDATE work_items SET status = ?, updated_at = datetime('now') WHERE id = ?`)
-        .bind(body.status, id)
+        .prepare(`UPDATE work_items SET status = ?, approved_by = ?, updated_at = datetime('now') WHERE id = ?`)
+        .bind(body.status, nextApproved, id)
         .run();
       const updated = (await queryWorksD1(db, 'WHERE w.id = ?', [id], 'w.id DESC', 1))[0];
+      await recordAuditLogD1(db, {
+        actorUsername: auth.username,
+        actorDisplayName: auth.displayName,
+        actionType: 'status_change',
+        entityType: 'work',
+        entityId: id,
+        entityTitle: existing.title,
+        details: `الحالة الجديدة: ${body.status}`,
+      });
       return jsonResponse({ item: updated });
     }
 
@@ -2688,29 +3312,54 @@ export async function onRequest(context: EventContext): Promise<Response> {
     if (adminWorkIdMatch) {
       const id = Number(adminWorkIdMatch[1]);
       if (method === 'GET') {
-        if (!hasPermissionD1(auth, 'manage_works')) {
+        if (!hasAnyPermissionD1(auth, ['manage_works', 'submit_pending_works'])) {
           return jsonResponse({ error: 'ليس لديك صلاحية عرض تفاصيل التعديل.' }, 403);
         }
         const items = await queryWorksD1(db, 'WHERE w.id = ?', [id], 'w.id DESC', 1);
         if (!items.length) return jsonResponse({ error: 'المحتوى غير موجود.' }, 404);
+        if (isAssistantTeacherOnlyD1(auth) && items[0].created_by !== auth.username) {
+          return jsonResponse({ error: 'لا يمكنك تعديل محتوى لم تقم برفعه.' }, 403);
+        }
         return jsonResponse({ item: items[0] });
       }
       if (method === 'PUT') {
-        if (!hasPermissionD1(auth, 'manage_works')) {
+        if (!hasAnyPermissionD1(auth, ['manage_works', 'submit_pending_works'])) {
           return jsonResponse({ error: 'ليس لديك صلاحية تعديل المحتويات.' }, 403);
         }
+        const existing = await db
+          .prepare('SELECT id, created_by, approved_by FROM work_items WHERE id = ?')
+          .bind(id)
+          .first<{ id: number; created_by: string; approved_by: string }>();
+        if (!existing) return jsonResponse({ error: 'المحتوى غير موجود.' }, 404);
+        const assistantOnly = isAssistantTeacherOnlyD1(auth);
+        if (assistantOnly && existing.created_by !== auth.username) {
+          return jsonResponse({ error: 'لا يمكنك تعديل محتوى لم تقم برفعه.' }, 403);
+        }
+
         const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
         const parsed = sanitizeWorkPayloadEdge(body);
         if ('error' in parsed) return jsonResponse({ error: parsed.error }, 400);
         const d = parsed.data;
+        const finalStatus: PublishStatus = assistantOnly ? 'pending_review' : d.status;
+        const finalFeatured = assistantOnly ? 0 : d.featured;
+        const finalPublishAt = assistantOnly ? '' : d.publish_at;
+        const nextCreatedBy = existing.created_by || auth.username;
+        const nextApprovedBy =
+          !assistantOnly && (finalStatus === 'published' || finalStatus === 'scheduled')
+            ? existing.approved_by || auth.username
+            : assistantOnly
+              ? ''
+              : existing.approved_by;
+
         await db
           .prepare(`
             UPDATE work_items SET
               title = ?, description = ?, student_name = ?, grade_level = ?, class_section = ?,
-              publish_date = ?, content_type = ?, source_method = ?, original_url = ?,
+              publish_date = ?, publish_at = ?, series_id = ?, series_order = ?,
+              content_type = ?, source_method = ?, original_url = ?,
               embed_url = ?, media_mime = ?, intro_audio_url = ?, thumbnail_url = ?, gallery_urls = ?, extra_media = ?,
               category_id = ?, subcategory_id = ?, extra_category_ids = ?, keywords = ?, status = ?, featured = ?,
-              embed_status = ?, embed_note = ?, sort_order = ?, updated_at = datetime('now')
+              embed_status = ?, embed_note = ?, sort_order = ?, created_by = ?, approved_by = ?, updated_at = datetime('now')
             WHERE id = ?
           `)
           .bind(
@@ -2720,6 +3369,9 @@ export async function onRequest(context: EventContext): Promise<Response> {
             d.grade_level,
             d.class_section,
             d.publish_date,
+            finalPublishAt,
+            d.series_id,
+            d.series_order,
             d.content_type,
             d.source_method,
             d.original_url,
@@ -2733,22 +3385,42 @@ export async function onRequest(context: EventContext): Promise<Response> {
             d.subcategory_id,
             d.extra_category_ids,
             d.keywords,
-            d.status,
-            d.featured,
+            finalStatus,
+            finalFeatured,
             d.embed_status,
             d.embed_note,
             d.sort_order,
+            nextCreatedBy,
+            nextApprovedBy,
             id
           )
           .run();
         const updated = (await queryWorksD1(db, 'WHERE w.id = ?', [id], 'w.id DESC', 1))[0];
+        await recordAuditLogD1(db, {
+          actorUsername: auth.username,
+          actorDisplayName: auth.displayName,
+          actionType: 'update',
+          entityType: 'work',
+          entityId: id,
+          entityTitle: d.title,
+          details: `الحالة: ${finalStatus}`,
+        });
         return jsonResponse({ item: updated });
       }
       if (method === 'DELETE') {
         if (!hasPermissionD1(auth, 'delete_works')) {
           return jsonResponse({ error: 'ليس لديك صلاحية مسح المحتويات.' }, 403);
         }
+        const existing = await db.prepare('SELECT title FROM work_items WHERE id = ?').bind(id).first<{ title: string }>();
         await db.prepare('DELETE FROM work_items WHERE id = ?').bind(id).run();
+        await recordAuditLogD1(db, {
+          actorUsername: auth.username,
+          actorDisplayName: auth.displayName,
+          actionType: 'delete',
+          entityType: 'work',
+          entityId: id,
+          entityTitle: existing?.title || `#${id}`,
+        });
         return jsonResponse({ ok: true });
       }
     }
@@ -2774,6 +3446,14 @@ export async function onRequest(context: EventContext): Promise<Response> {
           .prepare('INSERT INTO categories (name, slug, parent_id, description, sort_order) VALUES (?, ?, ?, ?, ?)')
           .bind(name, slug, body.parent_id ? Number(body.parent_id) : null, body.description?.trim() || '', Number(maxRow?.m || 0) + 1)
           .run();
+        await recordAuditLogD1(db, {
+          actorUsername: auth.username,
+          actorDisplayName: auth.displayName,
+          actionType: 'create',
+          entityType: 'category',
+          entityId: res.meta?.last_row_id,
+          entityTitle: name,
+        });
         return jsonResponse({ id: res.meta?.last_row_id, categories: await getCategoriesD1(db, false) }, 201);
       }
     }
@@ -2799,6 +3479,13 @@ export async function onRequest(context: EventContext): Promise<Response> {
         stmts.push(db.prepare('UPDATE categories SET sort_order = ? WHERE id = ?').bind(Math.floor(sortOrder), id));
       }
       await db.batch(stmts);
+      await recordAuditLogD1(db, {
+        actorUsername: auth.username,
+        actorDisplayName: auth.displayName,
+        actionType: 'reorder',
+        entityType: 'category',
+        entityTitle: `ترتيب ${orders.length} تصنيفات`,
+      });
       return jsonResponse({ categories: await getCategoriesD1(db, false) });
     }
 
@@ -2816,6 +3503,14 @@ export async function onRequest(context: EventContext): Promise<Response> {
           .prepare('UPDATE categories SET name = ?, description = ? WHERE id = ?')
           .bind(name, body.description?.trim() || '', id)
           .run();
+        await recordAuditLogD1(db, {
+          actorUsername: auth.username,
+          actorDisplayName: auth.displayName,
+          actionType: 'update',
+          entityType: 'category',
+          entityId: id,
+          entityTitle: name,
+        });
         return jsonResponse({ categories: await getCategoriesD1(db, false) });
       }
       if (method === 'DELETE') {
@@ -2823,6 +3518,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
         if (Number(usage?.c || 0) > 0) {
           return jsonResponse({ error: 'لا يمكن حذف تصنيف يحتوي على إنتاجات مرتبطة به.' }, 409);
         }
+        const existingCat = await db.prepare('SELECT name FROM categories WHERE id = ?').bind(id).first<{ name: string }>();
         const removedIds = new Set(await getCategoryTreeIdsD1(db, id));
         const { results: worksWithExtras = [] } = await db
           .prepare(`SELECT id, extra_category_ids FROM work_items WHERE extra_category_ids != '[]'`)
@@ -2849,6 +3545,14 @@ export async function onRequest(context: EventContext): Promise<Response> {
           db.prepare('DELETE FROM categories WHERE id = ?').bind(id)
         );
         await db.batch(stmts);
+        await recordAuditLogD1(db, {
+          actorUsername: auth.username,
+          actorDisplayName: auth.displayName,
+          actionType: 'delete',
+          entityType: 'category',
+          entityId: id,
+          entityTitle: existingCat?.name || `#${id}`,
+        });
         return jsonResponse({ categories: await getCategoriesD1(db, false) });
       }
     }
@@ -3164,6 +3868,63 @@ export async function onRequest(context: EventContext): Promise<Response> {
             if (k === 'radio_schedule_json') {
               trimmed = JSON.stringify(parseRadioScheduleJson(trimmed || '[]'));
             }
+            if (k === 'comments_placement') {
+              if (!VALID_COMMENTS_PLACEMENTS.includes(trimmed as (typeof VALID_COMMENTS_PLACEMENTS)[number])) {
+                trimmed = 'below_details';
+              }
+            }
+            if (k === 'comments_style') {
+              if (!VALID_COMMENTS_STYLES.includes(trimmed as (typeof VALID_COMMENTS_STYLES)[number])) {
+                trimmed = 'cards';
+              }
+            }
+            if (k === 'comments_limit') {
+              const lim = Number(trimmed);
+              trimmed = Number.isFinite(lim) ? String(Math.max(3, Math.min(50, Math.floor(lim)))) : '20';
+            }
+            if (k === 'series_placement') {
+              if (!VALID_SERIES_PLACEMENTS.includes(trimmed as (typeof VALID_SERIES_PLACEMENTS)[number])) {
+                trimmed = 'home_bottom';
+              }
+            }
+            if (k === 'series_style') {
+              if (!VALID_SERIES_STYLES.includes(trimmed as (typeof VALID_SERIES_STYLES)[number])) {
+                trimmed = 'cards';
+              }
+            }
+            if (k === 'series_items_json') {
+              trimmed = JSON.stringify(parseSeriesItemsJson(trimmed || '[]'));
+            }
+            if (k === 'clubs_placement') {
+              if (!VALID_CLUBS_PLACEMENTS.includes(trimmed as (typeof VALID_CLUBS_PLACEMENTS)[number])) {
+                trimmed = 'home_bottom';
+              }
+            }
+            if (k === 'clubs_style') {
+              if (!VALID_CLUBS_STYLES.includes(trimmed as (typeof VALID_CLUBS_STYLES)[number])) {
+                trimmed = 'cards';
+              }
+            }
+            if (k === 'clubs_list_json') {
+              trimmed = JSON.stringify(parseClubsListJson(trimmed || '[]'));
+            }
+            if (k === 'competitions_placement') {
+              if (!VALID_COMPETITIONS_PLACEMENTS.includes(trimmed as (typeof VALID_COMPETITIONS_PLACEMENTS)[number])) {
+                trimmed = 'both';
+              }
+            }
+            if (k === 'competitions_style') {
+              if (!VALID_COMPETITIONS_STYLES.includes(trimmed as (typeof VALID_COMPETITIONS_STYLES)[number])) {
+                trimmed = 'podium';
+              }
+            }
+            if (k === 'competitions_json') {
+              trimmed = JSON.stringify(parseCompetitionsJson(trimmed || '[]'));
+            }
+            if (k === 'audit_log_limit') {
+              const lim = Number(trimmed);
+              trimmed = Number.isFinite(lim) ? String(Math.max(10, Math.min(100, Math.floor(lim)))) : '25';
+            }
             stmts.push(
               db
                 .prepare(
@@ -3174,6 +3935,13 @@ export async function onRequest(context: EventContext): Promise<Response> {
           }
         }
         if (stmts.length) await db.batch(stmts);
+        await recordAuditLogD1(db, {
+          actorUsername: auth.username,
+          actorDisplayName: auth.displayName,
+          actionType: 'update',
+          entityType: 'settings',
+          entityTitle: 'تحديث إعدادات المنصة',
+        });
         return jsonResponse({ settings: await getSettingsD1(db) });
       }
     }
@@ -3207,14 +3975,267 @@ export async function onRequest(context: EventContext): Promise<Response> {
           .bind(status, adminNote, id)
           .run();
         if (!res.meta?.changes) return jsonResponse({ error: 'الرسالة غير موجودة.' }, 404);
-        const updated = await db.prepare('SELECT * FROM radio_requests WHERE id = ?').bind(id).first();
+        const updated = await db.prepare('SELECT * FROM radio_requests WHERE id = ?').bind(id).first<RadioRequestItem>();
+        await recordAuditLogD1(db, {
+          actorUsername: auth.username,
+          actorDisplayName: auth.displayName,
+          actionType: 'moderate',
+          entityType: 'radio_request',
+          entityId: id,
+          entityTitle: updated?.sender_name || `#${id}`,
+          details: `الحالة: ${status}`,
+        });
         return jsonResponse({ item: updated });
       }
       if (method === 'DELETE') {
         const res = await db.prepare('DELETE FROM radio_requests WHERE id = ?').bind(id).run();
         if (!res.meta?.changes) return jsonResponse({ error: 'الرسالة غير موجودة.' }, 404);
+        await recordAuditLogD1(db, {
+          actorUsername: auth.username,
+          actorDisplayName: auth.displayName,
+          actionType: 'delete',
+          entityType: 'radio_request',
+          entityId: id,
+          entityTitle: `إهداء/اقتراح إذاعي #${id}`,
+        });
         return jsonResponse({ ok: true });
       }
+    }
+
+    // Admin Moderated Encouraging Comments
+    if (method === 'GET' && path === '/api/admin/comments') {
+      if (!hasAnyPermissionD1(auth, ['manage_works', 'manage_settings'])) {
+        return jsonResponse({ error: 'ليس لديك صلاحية مراجعة التعليقات.' }, 403);
+      }
+      const { results = [] } = await db
+        .prepare(
+          `SELECT wc.id, wc.work_id, w.title AS work_title, wc.author_name, wc.author_role, wc.message, wc.status, wc.admin_note, wc.created_at
+           FROM work_comments wc
+           LEFT JOIN work_items w ON w.id = wc.work_id
+           ORDER BY CASE wc.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, wc.id DESC
+           LIMIT 160`
+        )
+        .all<WorkCommentItem>();
+      return jsonResponse({ items: results });
+    }
+
+    const adminCommentIdMatch = path.match(/^\/api\/admin\/comments\/(\d+)$/);
+    if (adminCommentIdMatch) {
+      if (!hasAnyPermissionD1(auth, ['manage_works', 'manage_settings'])) {
+        return jsonResponse({ error: 'ليس لديك صلاحية إدارة التعليقات.' }, 403);
+      }
+      const id = Number(adminCommentIdMatch[1]);
+      if (method === 'PATCH') {
+        const body = (await request.json().catch(() => ({}))) as { status?: string; admin_note?: string };
+        const status = body.status || '';
+        const adminNote = typeof body.admin_note === 'string' ? body.admin_note.trim().slice(0, 200) : '';
+        if (!['pending', 'approved', 'rejected'].includes(status)) {
+          return jsonResponse({ error: 'بيانات حالة التعليق غير صالحة.' }, 400);
+        }
+        const res = await db
+          .prepare(`UPDATE work_comments SET status = ?, admin_note = ? WHERE id = ?`)
+          .bind(status, adminNote, id)
+          .run();
+        if (!res.meta?.changes) return jsonResponse({ error: 'التعليق غير موجود.' }, 404);
+        const updated = await db
+          .prepare(
+            `SELECT wc.*, w.title AS work_title FROM work_comments wc LEFT JOIN work_items w ON w.id = wc.work_id WHERE wc.id = ?`
+          )
+          .bind(id)
+          .first<WorkCommentItem>();
+        await recordAuditLogD1(db, {
+          actorUsername: auth.username,
+          actorDisplayName: auth.displayName,
+          actionType: 'moderate',
+          entityType: 'comment',
+          entityId: id,
+          entityTitle: updated?.author_name || `#${id}`,
+          details: `${updated?.work_title || ''} — الحالة: ${status}`,
+        });
+        return jsonResponse({ item: updated });
+      }
+      if (method === 'DELETE') {
+        const existing = await db.prepare('SELECT author_name FROM work_comments WHERE id = ?').bind(id).first<{ author_name: string }>();
+        const res = await db.prepare('DELETE FROM work_comments WHERE id = ?').bind(id).run();
+        if (!res.meta?.changes) return jsonResponse({ error: 'التعليق غير موجود.' }, 404);
+        await recordAuditLogD1(db, {
+          actorUsername: auth.username,
+          actorDisplayName: auth.displayName,
+          actionType: 'delete',
+          entityType: 'comment',
+          entityId: id,
+          entityTitle: existing?.author_name || `تعليق #${id}`,
+        });
+        return jsonResponse({ ok: true });
+      }
+    }
+
+    // Admin Audit Logs
+    if (method === 'GET' && path === '/api/admin/audit-logs') {
+      if (!hasAnyPermissionD1(auth, ['manage_works', 'manage_settings', 'manage_users'])) {
+        return jsonResponse({ error: 'ليس لديك صلاحية عرض سجل العمليات.' }, 403);
+      }
+      const settings = await getSettingsD1(db);
+      const defaultLim = Number(settings.audit_log_limit) || 25;
+      const reqLim = url.searchParams.get('limit') ? Number(url.searchParams.get('limit')) : defaultLim;
+      const limit = Math.max(5, Math.min(200, Number.isFinite(reqLim) ? Math.floor(reqLim) : 25));
+      const q = (url.searchParams.get('q') || '').trim();
+      const entityType = (url.searchParams.get('entityType') || '').trim();
+
+      const conditions: string[] = [];
+      const params: unknown[] = [];
+      if (q) {
+        conditions.push(`(actor_username LIKE ? OR actor_display_name LIKE ? OR entity_title LIKE ? OR details LIKE ?)`);
+        const like = `%${q}%`;
+        params.push(like, like, like, like);
+      }
+      if (entityType) {
+        conditions.push(`entity_type = ?`);
+        params.push(entityType);
+      }
+      const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+      const { results = [] } = await db
+        .prepare(`SELECT * FROM audit_logs ${whereClause} ORDER BY id DESC LIMIT ?`)
+        .bind(...params, limit)
+        .all<AuditLogItem>();
+      return jsonResponse({ items: results });
+    }
+
+    // Admin Term Report Data
+    if (method === 'GET' && path === '/api/admin/reports/term') {
+      if (!hasAnyPermissionD1(auth, ['manage_works', 'manage_settings'])) {
+        return jsonResponse({ error: 'ليس لديك صلاحية استخراج التقارير.' }, 403);
+      }
+      const [settings, siteStats, allWorks] = await Promise.all([
+        getSettingsD1(db),
+        getPublicSiteStatsD1(db),
+        queryWorksD1(db, '', [], 'w.publish_date DESC, w.id DESC'),
+      ]);
+
+      const gradeMap = new Map<string, { grade_level: string; works_count: number; total_views: number; total_likes: number }>();
+      const catMap = new Map<string, { category_name: string; works_count: number; total_views: number; total_likes: number }>();
+      const studentMap = new Map<
+        string,
+        {
+          student_name: string;
+          grade_level: string;
+          class_section: string;
+          works_count: number;
+          total_views: number;
+          total_likes: number;
+          latest_thumbnail: string;
+          latest_title: string;
+          categories: Set<string>;
+        }
+      >();
+
+      let publishedWorks = 0;
+      let pendingReviewWorks = 0;
+      let scheduledWorks = 0;
+      let draftWorks = 0;
+      let totalViews = 0;
+      let totalLikes = 0;
+      let totalComments = 0;
+
+      for (const w of allWorks) {
+        if (w.status === 'published') publishedWorks++;
+        else if (w.status === 'pending_review') pendingReviewWorks++;
+        else if (w.status === 'scheduled') scheduledWorks++;
+        else draftWorks++;
+
+        totalViews += Number(w.views_count || 0);
+        totalLikes += Number(w.likes_count || 0);
+        totalComments += Number(w.comments_count || 0);
+
+        const gKey = (w.grade_level || 'غير محدد').trim() || 'غير محدد';
+        const gEntry = gradeMap.get(gKey) || { grade_level: gKey, works_count: 0, total_views: 0, total_likes: 0 };
+        gEntry.works_count += 1;
+        gEntry.total_views += Number(w.views_count || 0);
+        gEntry.total_likes += Number(w.likes_count || 0);
+        gradeMap.set(gKey, gEntry);
+
+        const cKey = (w.category_name || 'عام').trim() || 'عام';
+        const cEntry = catMap.get(cKey) || { category_name: cKey, works_count: 0, total_views: 0, total_likes: 0 };
+        cEntry.works_count += 1;
+        cEntry.total_views += Number(w.views_count || 0);
+        cEntry.total_likes += Number(w.likes_count || 0);
+        catMap.set(cKey, cEntry);
+
+        const sKey = (w.student_name || '').trim();
+        if (sKey && w.status === 'published') {
+          const sb = studentMap.get(sKey) || {
+            student_name: sKey,
+            grade_level: w.grade_level || '',
+            class_section: w.class_section || '',
+            works_count: 0,
+            total_views: 0,
+            total_likes: 0,
+            latest_thumbnail: w.thumbnail_url || '',
+            latest_title: w.title,
+            categories: new Set<string>(),
+          };
+          sb.works_count += 1;
+          sb.total_views += Number(w.views_count || 0);
+          sb.total_likes += Number(w.likes_count || 0);
+          if (w.category_name) sb.categories.add(w.category_name);
+          studentMap.set(sKey, sb);
+        }
+      }
+
+      const clubs = parseClubsListJson(settings.clubs_list_json).filter((c) => c.enabled);
+      const byClub = clubs.map((club) => {
+        const matched = allWorks.filter((w) => doesWorkMatchClub(w, club));
+        return {
+          club_name: club.name,
+          supervisor: club.supervisor || 'غير محدد',
+          members_count: club.members.length,
+          works_count: matched.length,
+          total_views: matched.reduce((acc, w) => acc + Number(w.views_count || 0), 0),
+          total_likes: matched.reduce((acc, w) => acc + Number(w.likes_count || 0), 0),
+        };
+      });
+
+      const topStudents: HonorRollEntry[] = Array.from(studentMap.values())
+        .sort((a, b) => b.works_count - a.works_count || b.total_likes - a.total_likes || b.total_views - a.total_views)
+        .slice(0, 20)
+        .map((s) => ({
+          student_name: s.student_name,
+          grade_level: s.grade_level,
+          class_section: s.class_section,
+          works_count: s.works_count,
+          total_views: s.total_views,
+          total_likes: s.total_likes,
+          latest_thumbnail: s.latest_thumbnail,
+          latest_title: s.latest_title,
+          categories: Array.from(s.categories),
+        }));
+
+      const report: TermReportData = {
+        generated_at: new Date().toISOString(),
+        school_name: settings.school_name,
+        platform_title: settings.platform_title,
+        academic_year: settings.academic_year,
+        term_label: settings.report_term_label || 'التقرير الفصلي للإنتاجات التربوية',
+        director_name: settings.report_director_name || settings.school_name,
+        summary: {
+          total_works: allWorks.length,
+          published_works: publishedWorks,
+          pending_review_works: pendingReviewWorks,
+          scheduled_works: scheduledWorks,
+          draft_works: draftWorks,
+          total_views: totalViews,
+          total_likes: totalLikes,
+          total_comments: totalComments,
+          total_site_visits: siteStats.total_site_visits,
+          unique_students: studentMap.size,
+        },
+        by_grade: Array.from(gradeMap.values()).sort((a, b) => b.works_count - a.works_count),
+        by_category: Array.from(catMap.values()).sort((a, b) => b.works_count - a.works_count),
+        by_club: byClub,
+        top_students: topStudents,
+        works: allWorks,
+      };
+      return jsonResponse({ report });
     }
 
     // Admin Backup Export & Restore
@@ -3222,7 +4243,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
       if (!hasPermissionD1(auth, 'manage_settings')) {
         return jsonResponse({ error: 'ليس لديك صلاحية تصدير النسخ الاحتياطية.' }, 403);
       }
-      const [settings, catRes, works, reqRes] = await Promise.all([
+      const [settings, catRes, works, reqRes, comRes, votesRes] = await Promise.all([
         getSettingsD1(db),
         db
           .prepare('SELECT id, name, slug, parent_id, description, sort_order, created_at FROM categories ORDER BY id ASC')
@@ -3231,15 +4252,23 @@ export async function onRequest(context: EventContext): Promise<Response> {
         db
           .prepare('SELECT id, sender_name, sender_role, request_type, target_person, message, status, admin_note, created_at FROM radio_requests ORDER BY id ASC')
           .all<Record<string, unknown>>(),
+        db
+          .prepare('SELECT id, work_id, author_name, author_role, message, status, admin_note, created_at FROM work_comments ORDER BY id ASC')
+          .all<Record<string, unknown>>(),
+        db
+          .prepare('SELECT id, competition_id, work_id, voter_hash, created_at FROM competition_votes ORDER BY id ASC')
+          .all<Record<string, unknown>>(),
       ]);
       return jsonResponse({
         format: 'alhassan-platform-backup-v1',
-        version: 1,
+        version: 2,
         exported_at: new Date().toISOString(),
         settings,
         categories: catRes.results || [],
         works,
         radio_requests: reqRes.results || [],
+        work_comments: comRes.results || [],
+        competition_votes: votesRes.results || [],
       });
     }
 
@@ -3247,7 +4276,11 @@ export async function onRequest(context: EventContext): Promise<Response> {
       if (!hasPermissionD1(auth, 'manage_settings')) {
         return jsonResponse({ error: 'ليس لديك صلاحية استعادة النسخ الاحتياطية.' }, 403);
       }
-      const backup = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const rawBody = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const backup =
+        rawBody && rawBody.bundle && typeof rawBody.bundle === 'object'
+          ? (rawBody.bundle as Record<string, unknown>)
+          : rawBody;
       if (!backup || typeof backup !== 'object' || backup.format !== 'alhassan-platform-backup-v1') {
         return jsonResponse({ error: 'ملف النسخة الاحتياطية غير صالح أو غير متوافق مع صيغة المنصة.' }, 400);
       }
@@ -3256,6 +4289,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
       const incomingCats = Array.isArray(backup.categories) ? backup.categories : [];
       const incomingWorks = Array.isArray(backup.works) ? backup.works : [];
       const incomingRequests = Array.isArray(backup.radio_requests) ? backup.radio_requests : [];
+      const incomingComments = Array.isArray(backup.work_comments) ? backup.work_comments : [];
 
       const settingStmts: D1PreparedStatement[] = [];
       for (const key of SETTING_KEYS) {
@@ -3316,10 +4350,12 @@ export async function onRequest(context: EventContext): Promise<Response> {
       const fallbackCatRow = await db.prepare('SELECT id FROM categories ORDER BY id ASC LIMIT 1').first<{ id: number }>();
       const fallbackCatId = Number(fallbackCatRow?.id || 1);
 
+      const workIdMap = new Map<number, number>();
       if (incomingWorks.length > 0 && fallbackCatId > 0) {
-        const workStmts: D1PreparedStatement[] = [db.prepare('DELETE FROM work_items')];
+        await db.prepare('DELETE FROM work_items').run();
         for (const rawWork of incomingWorks) {
           const w = rawWork as Record<string, unknown>;
+          const oldWorkId = Number(w.id);
           const mappedCatId = catIdMap.get(Number(w.category_id)) || Number(w.category_id) || fallbackCatId;
           const mappedSubId =
             w.subcategory_id !== null && w.subcategory_id !== undefined
@@ -3336,48 +4372,54 @@ export async function onRequest(context: EventContext): Promise<Response> {
           });
           if ('error' in sanitized) continue;
           const d = sanitized.data;
-          workStmts.push(
-            db
-              .prepare(`
-                INSERT INTO work_items (
-                  title, description, student_name, grade_level, class_section, publish_date,
-                  content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
-                  thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids,
-                  keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, is_sample
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-              `)
-              .bind(
-                d.title,
-                d.description,
-                d.student_name,
-                d.grade_level,
-                d.class_section,
-                d.publish_date,
-                d.content_type,
-                d.source_method,
-                d.original_url,
-                d.embed_url,
-                d.media_mime,
-                d.intro_audio_url,
-                d.thumbnail_url,
-                d.gallery_urls,
-                d.extra_media,
-                d.category_id,
-                d.subcategory_id,
-                d.extra_category_ids,
-                d.keywords,
-                d.status,
-                d.featured,
-                d.embed_status,
-                d.embed_note,
-                Math.max(0, Number(w.views_count) || 0),
-                Math.max(0, Number(w.likes_count) || 0),
-                d.sort_order,
-                w.is_sample ? 1 : 0
-              )
-          );
+          const wr = await db
+            .prepare(`
+              INSERT INTO work_items (
+                title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+                content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
+                thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids,
+                keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, created_by, approved_by, is_sample
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `)
+            .bind(
+              d.title,
+              d.description,
+              d.student_name,
+              d.grade_level,
+              d.class_section,
+              d.publish_date,
+              d.publish_at,
+              d.series_id,
+              d.series_order,
+              d.content_type,
+              d.source_method,
+              d.original_url,
+              d.embed_url,
+              d.media_mime,
+              d.intro_audio_url,
+              d.thumbnail_url,
+              d.gallery_urls,
+              d.extra_media,
+              d.category_id,
+              d.subcategory_id,
+              d.extra_category_ids,
+              d.keywords,
+              d.status,
+              d.featured,
+              d.embed_status,
+              d.embed_note,
+              Math.max(0, Number(w.views_count) || 0),
+              Math.max(0, Number(w.likes_count) || 0),
+              d.sort_order,
+              typeof w.created_by === 'string' ? w.created_by.slice(0, 80) : '',
+              typeof w.approved_by === 'string' ? w.approved_by.slice(0, 80) : '',
+              w.is_sample ? 1 : 0
+            )
+            .run();
+          if (Number.isInteger(oldWorkId) && oldWorkId > 0 && wr.meta?.last_row_id) {
+            workIdMap.set(oldWorkId, Number(wr.meta.last_row_id));
+          }
         }
-        await db.batch(workStmts);
       }
 
       if (incomingRequests.length > 0) {
@@ -3410,8 +4452,53 @@ export async function onRequest(context: EventContext): Promise<Response> {
         await db.batch(reqStmts);
       }
 
+      if (incomingComments.length > 0) {
+        const comStmts: D1PreparedStatement[] = [db.prepare('DELETE FROM work_comments')];
+        for (const rawCom of incomingComments) {
+          const rc = rawCom as Record<string, unknown>;
+          const mappedWorkId = workIdMap.get(Number(rc.work_id)) || Number(rc.work_id);
+          const aName = typeof rc.author_name === 'string' ? rc.author_name.trim().slice(0, 80) : '';
+          const msg = typeof rc.message === 'string' ? rc.message.trim().slice(0, 450) : '';
+          if (!mappedWorkId || !aName || !msg) continue;
+          const cStatus = ['pending', 'approved', 'rejected'].includes(String(rc.status))
+            ? String(rc.status)
+            : 'pending';
+          comStmts.push(
+            db
+              .prepare(
+                `INSERT INTO work_comments (work_id, author_name, author_role, message, status, admin_note)
+                 VALUES (?, ?, ?, ?, ?, ?)`
+              )
+              .bind(
+                mappedWorkId,
+                aName,
+                typeof rc.author_role === 'string' ? rc.author_role.trim().slice(0, 60) : '',
+                msg,
+                cStatus,
+                typeof rc.admin_note === 'string' ? rc.admin_note.trim().slice(0, 200) : ''
+              )
+          );
+        }
+        await db.batch(comStmts);
+      }
+
+      await recordAuditLogD1(db, {
+        actorUsername: auth.username,
+        actorDisplayName: auth.displayName,
+        actionType: 'restore_backup',
+        entityType: 'system',
+        entityTitle: `استعادة نسخة احتياطية (${incomingWorks.length} مادة)`,
+      });
+
       return jsonResponse({
         ok: true,
+        restored: {
+          settings: true,
+          categories: incomingCats.length,
+          works: incomingWorks.length,
+          radio_requests: incomingRequests.length,
+          comments: incomingComments.length,
+        },
         restored_categories: incomingCats.length,
         restored_works: incomingWorks.length,
         restored_requests: incomingRequests.length,

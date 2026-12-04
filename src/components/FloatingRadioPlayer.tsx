@@ -61,6 +61,7 @@ export function FloatingRadioPlayer({
   const {
     currentTrack,
     nextTrack,
+    approvedTickerExtras,
     mode,
     hasLiveStream,
     liveActive,
@@ -85,6 +86,7 @@ export function FloatingRadioPlayer({
   } = useRadio();
 
   const [shareDropdownOpen, setShareDropdownOpen] = useState(false);
+  const [tickerIdx, setTickerIdx] = useState(0);
   const shareBoxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -108,7 +110,28 @@ export function FloatingRadioPlayer({
   const theme = resolveRadioTheme(settings.radio_theme);
   const showVisualizer = isSettingEnabled(settings.radio_show_visualizer);
   const stationName = settings.radio_station_name || 'إذاعة براعم الجنوب';
-  const tickerText = (settings.radio_ticker_text || '').trim();
+  const baseTickerText = (settings.radio_ticker_text || '').trim();
+  const tickerRotationPool = [
+    ...(baseTickerText ? [{ text: baseTickerText, badge: '' }] : []),
+    ...approvedTickerExtras.map((ex) => ({
+      text: ex.text,
+      badge: ex.source === 'request' ? 'إهداء معتمد' : 'تشجيع معتمد',
+    })),
+  ];
+
+  useEffect(() => {
+    if (tickerRotationPool.length <= 1) {
+      setTickerIdx(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setTickerIdx((prev) => (prev + 1) % tickerRotationPool.length);
+    }, 9000);
+    return () => window.clearInterval(timer);
+  }, [tickerRotationPool.length]);
+
+  const activeTickerItem = tickerRotationPool[tickerIdx % Math.max(1, tickerRotationPool.length)] || null;
+  const tickerText = activeTickerItem?.text || '';
   const showMiniWave = showVisualizer && playing && !inJingleTransition;
   const shareUrl =
     typeof window !== 'undefined'
@@ -430,8 +453,15 @@ export function FloatingRadioPlayer({
             <div
               className={`px-4 py-1 text-[11px] flex items-center justify-between gap-4 rounded-b-2xl ${theme.tickerBg}`}
             >
-              <div className="truncate flex-1">
-                {tickerText || 'إذاعة براعم الجنوب التربوية — بث متواصل'}
+              <div className="truncate flex-1 flex items-center gap-2 min-w-0">
+                {activeTickerItem?.badge && (
+                  <span className="px-1.5 py-0.5 rounded bg-white/15 text-[10px] font-bold shrink-0">
+                    {activeTickerItem.badge}
+                  </span>
+                )}
+                <span className="truncate">
+                  {tickerText || 'إذاعة براعم الجنوب التربوية — بث متواصل'}
+                </span>
               </div>
               {mode === 'archive' && nextTrack && (
                 <div className="hidden sm:block shrink-0 opacity-85 truncate max-w-[260px]">

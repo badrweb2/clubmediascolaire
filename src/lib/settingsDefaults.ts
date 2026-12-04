@@ -1,5 +1,12 @@
 import type {
   AnnouncementSpeed,
+  ClubsPlacement,
+  ClubsStyle,
+  CommentsPlacement,
+  CommentsStyle,
+  CompetitionItem,
+  CompetitionsPlacement,
+  CompetitionsStyle,
   CustomNavItem,
   EventsCardRadius,
   EventsCardShadow,
@@ -19,9 +26,14 @@ import type {
   RadioSchedulePlacement,
   RadioScheduleStyle,
   RadioThemeId,
+  SchoolClubItem,
+  SeriesPlacement,
+  SeriesStyle,
   SocialIconKey,
   SocialLinkItem,
   UiSoundPreset,
+  WorkItem,
+  WorkSeriesItem,
 } from '../types.ts';
 import { isSafeUrl, normalizeImageUrl } from './mediaUtils.ts';
 
@@ -293,6 +305,116 @@ export const VALID_RADIO_SCHEDULE_PLACEMENTS: RadioSchedulePlacement[] = [
 ];
 export const VALID_RADIO_SCHEDULE_STYLES: RadioScheduleStyle[] = ['grid', 'list', 'compact'];
 
+export const VALID_COMMENTS_PLACEMENTS: CommentsPlacement[] = ['below_player', 'below_details'];
+export const VALID_COMMENTS_STYLES: CommentsStyle[] = ['cards', 'compact', 'timeline'];
+export const VALID_SERIES_PLACEMENTS: SeriesPlacement[] = ['home_top', 'home_bottom', 'page_only', 'both'];
+export const VALID_SERIES_STYLES: SeriesStyle[] = ['cards', 'list', 'compact'];
+export const VALID_CLUBS_PLACEMENTS: ClubsPlacement[] = ['home_top', 'home_bottom', 'page_only', 'both'];
+export const VALID_CLUBS_STYLES: ClubsStyle[] = ['cards', 'compact', 'spotlight'];
+export const VALID_COMPETITIONS_PLACEMENTS: CompetitionsPlacement[] = [
+  'home_top',
+  'home_bottom',
+  'competitions_page',
+  'both',
+];
+export const VALID_COMPETITIONS_STYLES: CompetitionsStyle[] = ['podium', 'cards', 'compact'];
+
+export const DEFAULT_SERIES_ITEMS: WorkSeriesItem[] = [
+  {
+    id: 'series-radio-stories',
+    title: 'سلسلة حلقات الإذاعة والمطالعة',
+    description: 'حلقات صوتية مترابطة من إعداد تلاميذ الإذاعة المدرسية ونادي القراءة.',
+    cover_url: '/src/assets/images/thumb_school_radio_1795563100335.jpg',
+    accent_color: '#1E40AF',
+    enabled: true,
+  },
+  {
+    id: 'series-science-lab',
+    title: 'سلسلة تجارب العلوم والابتكار',
+    description: 'مشاريع وتجارب تطبيقية في الطاقة الشمسية والروبوتيك والهندسة.',
+    cover_url: '/src/assets/images/thumb_science_solar_1795563099401.jpg',
+    accent_color: '#047857',
+    enabled: true,
+  },
+];
+
+export const DEFAULT_SCHOOL_CLUBS: SchoolClubItem[] = [
+  {
+    id: 'club-media',
+    name: 'النادي الإعلامي والصحافة الرقمية',
+    slug: 'media-club',
+    tagline: 'صوت التلميذ وعدسة المدرسة وإذاعة براعم الجنوب',
+    goals:
+      'تنمية مهارات التقديم الإذاعي، التحرير الصحفي الرقمي، التصوير التربوي، وتغطية أنشطة المؤسسة باحترافية.',
+    supervisor: 'الأستاذ بدر الريمش',
+    members: ['مريم الإدريسي', 'طارق العلمي', 'لجنة الصحافة المدرسية'],
+    category_ids: [],
+    accent_color: '#1E40AF',
+    emblem: 'mic',
+    cover_url: '/src/assets/images/thumb_school_radio_1795563100335.jpg',
+    enabled: true,
+  },
+  {
+    id: 'club-robotics',
+    name: 'نادي الروبوتيك والعلوم والتكنولوجيا',
+    slug: 'robotics-science',
+    tagline: 'مختبر البرمجة والتجارب الهندسية المبتكرة',
+    goals:
+      'تحفيز الفضول العلمي لدى التلاميذ عبر برمجة الروبوتات، مشاريع الإلكترونيات التعليمية، والبحث التطبيقي.',
+    supervisor: 'الأستاذ مشرف المختبر العلمي',
+    members: ['يوسف بنعلي', 'آدم التازي', 'سلمى المنصوري'],
+    category_ids: [],
+    accent_color: '#0F766E',
+    emblem: 'cpu',
+    cover_url: '/src/assets/images/thumb_robotics_club_1795563100911.jpg',
+    enabled: true,
+  },
+  {
+    id: 'club-environment',
+    name: 'نادي البيئة والتنمية المستدامة',
+    slug: 'environment-club',
+    tagline: 'نحو مدرسة خضراء وطاقة نظيفة',
+    goals:
+      'غرس ثقافة الحفاظ على الماء والطاقة المتجددة والعناية بفضاءات المؤسسة وحديقة المدرسة.',
+    supervisor: 'الأستاذة منسقة النادي البيئي',
+    members: ['سلمى المنصوري', 'أمين الودغيري', 'كنزة الحمزاوي'],
+    category_ids: [],
+    accent_color: '#047857',
+    emblem: 'leaf',
+    cover_url: '/src/assets/images/thumb_science_solar_1795563099401.jpg',
+    enabled: true,
+  },
+  {
+    id: 'club-reading-art',
+    name: 'نادي القراءة والفنون التشكيلية',
+    slug: 'reading-art-club',
+    tagline: 'إبداع الريشة وجمال الكلمة المعبرة',
+    goals:
+      'تشجيع المطالعة الحرة، الخط العربي، الرسم التشكيلي، والزخرفة المغربية الأصيلة عبر الورشات الأسبوعية.',
+    supervisor: 'الأستاذة منسقة الورشات الفنية',
+    members: ['هبة السلاوي', 'كنزة الحمزاوي', 'سارة الفاسي'],
+    category_ids: [],
+    accent_color: '#B45309',
+    emblem: 'palette',
+    cover_url: '/src/assets/images/thumb_art_calligraphy_1795563100612.jpg',
+    enabled: true,
+  },
+];
+
+export const DEFAULT_COMPETITIONS: CompetitionItem[] = [
+  {
+    id: 'comp-creativity-2026',
+    title: 'مسابقة أفضل مشروع وإبداع طلابي للموسم الدراسي',
+    description:
+      'ساهم في تشجيع المواهب الشابة بالتصويت لإنتاجك المفضل من بين المشاريع والأعمال المرشحة في المعرض.',
+    badge_label: 'تصويت مفتوح',
+    end_date_iso: '2027-06-25T18:00',
+    status: 'active',
+    work_ids: [1, 2, 4],
+    enabled: true,
+  },
+];
+
 export const DEFAULT_EVENTS_CALENDAR: PlatformEventItem[] = [
   {
     id: 'evt-reading',
@@ -517,6 +639,8 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   radio_requests_placement: 'radio_bottom',
   radio_requests_style: 'card',
   radio_requests_show_approved: '1',
+  radio_ticker_include_requests: '1',
+  radio_ticker_include_comments: '1',
   radio_schedule_enabled: '1',
   radio_schedule_title: 'جدول البرامج الإذاعية الأسبوعي',
   radio_schedule_placement: 'below_player',
@@ -528,10 +652,52 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   gallery_click_zoom: '1',
   gallery_show_captions: '1',
   global_audio_intro_url: '',
+  comments_enabled: '1',
+  comments_title: 'كلمات تشجيعية من الأسر والأساتذة',
+  comments_placement: 'below_details',
+  comments_style: 'cards',
+  comments_show_role: '1',
+  comments_limit: '20',
+  series_enabled: '1',
+  series_show_in_nav: '1',
+  series_title: 'السلاسل وقوائم التشغيل التربوية',
+  series_placement: 'home_bottom',
+  series_style: 'cards',
+  series_show_count: '1',
+  series_show_description: '1',
+  series_items_json: JSON.stringify(DEFAULT_SERIES_ITEMS),
+  clubs_enabled: '1',
+  clubs_show_in_nav: '1',
+  clubs_title: 'الأندية المدرسية النشيطة',
+  clubs_placement: 'home_bottom',
+  clubs_style: 'cards',
+  clubs_show_supervisor: '1',
+  clubs_show_members: '1',
+  clubs_show_goals: '1',
+  clubs_show_works_count: '1',
+  clubs_list_json: JSON.stringify(DEFAULT_SCHOOL_CLUBS),
+  competitions_enabled: '1',
+  competitions_title: 'المسابقات المدرسية والتصويت التفاعلي',
+  competitions_placement: 'both',
+  competitions_style: 'podium',
+  competitions_allow_voting: '1',
+  competitions_show_results: '1',
+  competitions_show_countdown: '1',
+  competitions_json: JSON.stringify(DEFAULT_COMPETITIONS),
+  scheduled_publishing_enabled: '1',
+  audit_log_enabled: '1',
+  dashboard_show_audit_log: '1',
+  audit_log_limit: '25',
+  report_term_label: 'التقرير الفصلي للإنتاجات التربوية — الموسم الدراسي',
+  report_director_name: 'إدارة مدرسة الحسن الداخل',
+  report_include_stats: '1',
+  report_include_students: '1',
+  report_include_works: '1',
 };
 
 export const ALL_ADMIN_PERMISSIONS = [
   'manage_works',
+  'submit_pending_works',
   'delete_works',
   'manage_categories',
   'manage_settings',
@@ -539,10 +705,11 @@ export const ALL_ADMIN_PERMISSIONS = [
 ] as const;
 
 export const ADMIN_PERMISSION_LABELS: Record<(typeof ALL_ADMIN_PERMISSIONS)[number], string> = {
-  manage_works: 'إضافة وتعديل ونشر المحتويات والاستيراد الجماعي',
+  manage_works: 'إضافة وتعديل ونشر واعتماد المحتويات والاستيراد الجماعي',
+  submit_pending_works: 'أستاذ مساعد — رفع وإعداد محتويات بانتظار المراجعة فقط (دون نشر مباشر)',
   delete_works: 'حذف المحتويات والمشاريع',
   manage_categories: 'إدارة التصنيفات الرئيسية والفرعية',
-  manage_settings: 'تعديل إعدادات المنصة والهوية والقوائم',
+  manage_settings: 'تعديل إعدادات المنصة والهوية والقوائم ومراجعة التعليقات',
   manage_users: 'إدارة حسابات المستخدمين وتحديد مهامهم',
 };
 
@@ -584,6 +751,14 @@ const EXPLICIT_EMPTY_ALLOWED_PREFIXES = [
   'privacy_',
   'home_section_',
   'global_audio_',
+  'comments_',
+  'series_',
+  'clubs_',
+  'competitions_',
+  'scheduled_',
+  'audit_',
+  'dashboard_',
+  'report_',
 ];
 
 export function mergePlatformSettings(rawMap: Record<string, string | undefined>): PlatformSettings {
@@ -831,4 +1006,174 @@ export function parseRadioScheduleJson(raw: string | undefined): RadioScheduleIt
   } catch {
     return [];
   }
+}
+
+export function parseSeriesItemsJson(raw: string | undefined): WorkSeriesItem[] {
+  if (raw === undefined || raw === null || raw === '') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as { title?: unknown }).title === 'string' &&
+          String((item as { title?: unknown }).title).trim().length > 0
+      )
+      .map((item, idx) => {
+        const coverRaw = typeof item.cover_url === 'string' ? normalizeImageUrl(item.cover_url.trim()) : '';
+        const colorRaw = typeof item.accent_color === 'string' ? item.accent_color.trim() : '';
+        return {
+          id:
+            typeof item.id === 'string' && item.id.trim()
+              ? item.id.trim().slice(0, 60)
+              : `series-${idx + 1}`,
+          title: String(item.title).trim().slice(0, 120),
+          description:
+            typeof item.description === 'string' ? item.description.trim().slice(0, 320) : '',
+          cover_url: coverRaw && isSafeUrl(coverRaw) ? coverRaw : '',
+          accent_color: /^#[0-9a-fA-F]{6}$/.test(colorRaw) ? colorRaw : '#1E40AF',
+          enabled: item.enabled !== false,
+        };
+      });
+  } catch {
+    return [];
+  }
+}
+
+export function parseClubsListJson(raw: string | undefined): SchoolClubItem[] {
+  if (raw === undefined || raw === null || raw === '') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as { name?: unknown }).name === 'string' &&
+          String((item as { name?: unknown }).name).trim().length > 0
+      )
+      .map((item, idx) => {
+        const coverRaw = typeof item.cover_url === 'string' ? normalizeImageUrl(item.cover_url.trim()) : '';
+        const colorRaw = typeof item.accent_color === 'string' ? item.accent_color.trim() : '';
+        const rawMembers = Array.isArray(item.members)
+          ? item.members
+          : typeof item.members === 'string'
+            ? item.members.split(/[,،\n]/g)
+            : [];
+        const members = rawMembers
+          .map((m) => (typeof m === 'string' ? m.trim().slice(0, 80) : ''))
+          .filter(Boolean);
+        const category_ids = Array.isArray(item.category_ids)
+          ? Array.from(
+              new Set(
+                item.category_ids
+                  .map((n) => Number(n))
+                  .filter((n) => Number.isInteger(n) && n > 0)
+              )
+            )
+          : [];
+        return {
+          id:
+            typeof item.id === 'string' && item.id.trim()
+              ? item.id.trim().slice(0, 60)
+              : `club-${idx + 1}`,
+          name: String(item.name).trim().slice(0, 120),
+          slug:
+            typeof item.slug === 'string' && item.slug.trim()
+              ? item.slug.trim().slice(0, 60)
+              : `club-${idx + 1}`,
+          tagline: typeof item.tagline === 'string' ? item.tagline.trim().slice(0, 160) : '',
+          goals: typeof item.goals === 'string' ? item.goals.trim().slice(0, 500) : '',
+          supervisor:
+            typeof item.supervisor === 'string' ? item.supervisor.trim().slice(0, 100) : '',
+          members,
+          category_ids,
+          accent_color: /^#[0-9a-fA-F]{6}$/.test(colorRaw) ? colorRaw : '#1E40AF',
+          emblem: typeof item.emblem === 'string' && item.emblem.trim() ? item.emblem.trim().slice(0, 30) : 'users',
+          cover_url: coverRaw && isSafeUrl(coverRaw) ? coverRaw : '',
+          enabled: item.enabled !== false,
+        };
+      });
+  } catch {
+    return [];
+  }
+}
+
+export function parseCompetitionsJson(raw: string | undefined): CompetitionItem[] {
+  if (raw === undefined || raw === null || raw === '') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as { title?: unknown }).title === 'string' &&
+          String((item as { title?: unknown }).title).trim().length > 0
+      )
+      .map((item, idx) => {
+        const statusRaw = String(item.status || 'active');
+        const status: 'active' | 'upcoming' | 'ended' =
+          statusRaw === 'upcoming' || statusRaw === 'ended' ? statusRaw : 'active';
+        const work_ids = Array.isArray(item.work_ids)
+          ? Array.from(
+              new Set(
+                item.work_ids
+                  .map((n) => Number(n))
+                  .filter((n) => Number.isInteger(n) && n > 0)
+              )
+            )
+          : [];
+        return {
+          id:
+            typeof item.id === 'string' && item.id.trim()
+              ? item.id.trim().slice(0, 60)
+              : `comp-${idx + 1}`,
+          title: String(item.title).trim().slice(0, 140),
+          description:
+            typeof item.description === 'string' ? item.description.trim().slice(0, 360) : '',
+          badge_label:
+            typeof item.badge_label === 'string' && item.badge_label.trim()
+              ? item.badge_label.trim().slice(0, 50)
+              : 'مسابقة تفاعلية',
+          end_date_iso:
+            typeof item.end_date_iso === 'string' ? item.end_date_iso.trim().slice(0, 40) : '',
+          status,
+          work_ids,
+          enabled: item.enabled !== false,
+        };
+      });
+  } catch {
+    return [];
+  }
+}
+
+export function doesWorkMatchClub(work: WorkItem, club: SchoolClubItem): boolean {
+  if (club.category_ids.length > 0) {
+    const cats = new Set([
+      work.category_id,
+      ...(work.subcategory_id ? [work.subcategory_id] : []),
+      ...(work.extra_category_ids || []),
+    ]);
+    if (club.category_ids.some((cid) => cats.has(cid))) return true;
+  }
+  const haystack = `${work.title} ${work.description} ${work.student_name} ${work.class_section} ${work.keywords} ${work.category_name || ''} ${work.subcategory_name || ''}`.toLowerCase();
+  const shortTokens = club.name
+    .replace(/نادي|النادي|مدرسة|المدرسية|وال/g, ' ')
+    .split(/\s+/)
+    .map((t) => t.replace(/^ال/, '').trim().toLowerCase())
+    .filter((t) => t.length >= 3);
+  if (shortTokens.some((tok) => haystack.includes(tok))) return true;
+  if (
+    club.members.some(
+      (m) => m.trim().length >= 3 && haystack.includes(m.trim().toLowerCase())
+    )
+  ) {
+    return true;
+  }
+  return false;
 }

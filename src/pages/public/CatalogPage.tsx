@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Filter, RotateCcw, Search } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { WorkCard } from '../../components/WorkCard.tsx';
+import { CompetitionsSection } from '../../components/CompetitionsSection.tsx';
 import { CONTENT_TYPE_LABELS, GRADE_LEVELS } from '../../lib/mediaUtils.ts';
 import { resolveMainCategoryForMode, type CatalogMode } from '../../lib/categoryMapping.ts';
-import type { WorkItem } from '../../types.ts';
+import { isSettingEnabled } from '../../lib/settingsDefaults.ts';
+import type { CompetitionsPlacement, CompetitionsStyle, WorkItem } from '../../types.ts';
 
 export type { CatalogMode };
 
@@ -466,6 +468,22 @@ export function CatalogPage({ mode }: CatalogPageProps) {
           ))}
         </div>
       )}
+
+      {mode === 'competitions' &&
+        isSettingEnabled(settings.competitions_enabled) &&
+        ((settings.competitions_placement as CompetitionsPlacement) === 'competitions_page' ||
+          (settings.competitions_placement as CompetitionsPlacement) === 'both' ||
+          !settings.competitions_placement) && (
+          <div className="pt-4">
+            <CompetitionsSection
+              title={settings.competitions_title || 'المسابقات التفاعلية والتصويت الطلابي'}
+              styleMode={(settings.competitions_style as CompetitionsStyle) || 'podium'}
+              allowVoting={settings.competitions_allow_voting !== '0'}
+              showResults={settings.competitions_show_results !== '0'}
+              showCountdown={settings.competitions_show_countdown !== '0'}
+            />
+          </div>
+        )}
     </div>
   );
 }

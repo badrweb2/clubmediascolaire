@@ -12,6 +12,8 @@ import { AboutPage } from './pages/public/AboutPage.tsx';
 import { RadioStationPage } from './pages/public/RadioStationPage.tsx';
 import { StudentProfilePage } from './pages/public/StudentProfilePage.tsx';
 import { EventsPage } from './pages/public/EventsPage.tsx';
+import { SeriesPage } from './pages/public/SeriesPage.tsx';
+import { ClubsPage } from './pages/public/ClubsPage.tsx';
 import { AdminLoginPage } from './pages/admin/AdminLoginPage.tsx';
 import { AdminLayout } from './pages/admin/AdminLayout.tsx';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage.tsx';
@@ -101,7 +103,7 @@ function RouterView() {
   }
   if (pathname === '/admin/add') {
     return (
-      <ProtectedAdminGate requiredPermission="manage_works">
+      <ProtectedAdminGate requiredPermission={['manage_works', 'submit_pending_works']}>
         <AdminWorkEditorPage />
       </ProtectedAdminGate>
     );
@@ -109,14 +111,14 @@ function RouterView() {
   if (pathname.startsWith('/admin/edit/')) {
     const id = Number(pathname.replace('/admin/edit/', ''));
     return (
-      <ProtectedAdminGate requiredPermission="manage_works">
+      <ProtectedAdminGate requiredPermission={['manage_works', 'submit_pending_works']}>
         <AdminWorkEditorPage editId={Number.isInteger(id) && id > 0 ? id : undefined} />
       </ProtectedAdminGate>
     );
   }
   if (pathname === '/admin/works') {
     return (
-      <ProtectedAdminGate requiredPermission="manage_works">
+      <ProtectedAdminGate requiredPermission={['manage_works', 'submit_pending_works']}>
         <AdminWorksPage />
       </ProtectedAdminGate>
     );
@@ -182,6 +184,12 @@ function RouterView() {
     routeBgRaw = settings.bg_pages || settings.bg_site;
   } else if (pathname === '/events') {
     publicContent = <EventsPage />;
+    routeBgRaw = settings.bg_pages || settings.bg_site;
+  } else if (pathname === '/series') {
+    publicContent = <SeriesPage />;
+    routeBgRaw = settings.bg_pages || settings.bg_site;
+  } else if (pathname === '/clubs') {
+    publicContent = <ClubsPage />;
     routeBgRaw = settings.bg_pages || settings.bg_site;
   } else if (pathname === '/about') {
     publicContent = <AboutPage />;

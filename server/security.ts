@@ -211,6 +211,26 @@ export function requirePermission(permission: AdminPermission) {
   };
 }
 
+export function requireAnyPermission(permissions: AdminPermission[]) {
+  return (req: AdminRequest, res: Response, next: NextFunction): void => {
+    requireAdmin(req, res, () => {
+      if (req.adminIsPrimary || permissions.some((p) => req.adminPermissions?.includes(p))) {
+        next();
+        return;
+      }
+      res.status(403).json({ error: 'ليس لديك الصلاحية المطلوبة لتنفيذ هذه المهمة.' });
+    });
+  };
+}
+
+export function hasReqPermission(req: AdminRequest, permission: AdminPermission): boolean {
+  return Boolean(req.adminIsPrimary || req.adminPermissions?.includes(permission));
+}
+
+export function isAssistantTeacherOnly(req: AdminRequest): boolean {
+  return !hasReqPermission(req, 'manage_works') && hasReqPermission(req, 'submit_pending_works');
+}
+
 function isPrivateIpAddress(ip: string): boolean {
   if (net.isIPv4(ip)) {
     const parts = ip.split('.').map(Number);

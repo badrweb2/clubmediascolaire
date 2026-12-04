@@ -53,6 +53,9 @@ export function initDatabase(): void {
       grade_level TEXT NOT NULL DEFAULT '',
       class_section TEXT NOT NULL DEFAULT '',
       publish_date TEXT NOT NULL DEFAULT (date('now')),
+      publish_at TEXT NOT NULL DEFAULT '',
+      series_id TEXT NOT NULL DEFAULT '',
+      series_order INTEGER NOT NULL DEFAULT 1,
       content_type TEXT NOT NULL,
       source_method TEXT NOT NULL,
       original_url TEXT NOT NULL,
@@ -74,6 +77,8 @@ export function initDatabase(): void {
       likes_count INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL DEFAULT 0,
       is_sample INTEGER NOT NULL DEFAULT 0,
+      created_by TEXT NOT NULL DEFAULT '',
+      approved_by TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -97,6 +102,38 @@ export function initDatabase(): void {
       admin_note TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS work_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      work_id INTEGER NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
+      author_name TEXT NOT NULL,
+      author_role TEXT NOT NULL DEFAULT '',
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      admin_note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS competition_votes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      competition_id TEXT NOT NULL,
+      work_id INTEGER NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
+      voter_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(competition_id, voter_hash)
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor_username TEXT NOT NULL,
+      actor_display_name TEXT NOT NULL DEFAULT '',
+      action_type TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL DEFAULT '',
+      entity_title TEXT NOT NULL DEFAULT '',
+      details TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   ensureAdminUserColumns();
@@ -105,6 +142,7 @@ export function initDatabase(): void {
   seedCategories();
   ensureExtraCategoriesOnce();
   seedSampleWorks();
+  seedSampleSeriesAndCommentsOnce();
   migrateRealStatsOnce();
 }
 
@@ -157,6 +195,21 @@ function ensureWorkSortOrderColumn(): void {
   }
   if (!cols.some((c) => c.name === 'likes_count')) {
     db.exec(`ALTER TABLE work_items ADD COLUMN likes_count INTEGER NOT NULL DEFAULT 0;`);
+  }
+  if (!cols.some((c) => c.name === 'publish_at')) {
+    db.exec(`ALTER TABLE work_items ADD COLUMN publish_at TEXT NOT NULL DEFAULT '';`);
+  }
+  if (!cols.some((c) => c.name === 'series_id')) {
+    db.exec(`ALTER TABLE work_items ADD COLUMN series_id TEXT NOT NULL DEFAULT '';`);
+  }
+  if (!cols.some((c) => c.name === 'series_order')) {
+    db.exec(`ALTER TABLE work_items ADD COLUMN series_order INTEGER NOT NULL DEFAULT 1;`);
+  }
+  if (!cols.some((c) => c.name === 'created_by')) {
+    db.exec(`ALTER TABLE work_items ADD COLUMN created_by TEXT NOT NULL DEFAULT '';`);
+  }
+  if (!cols.some((c) => c.name === 'approved_by')) {
+    db.exec(`ALTER TABLE work_items ADD COLUMN approved_by TEXT NOT NULL DEFAULT '';`);
   }
   const flag = db
     .prepare(`SELECT value FROM platform_settings WHERE key = '_internal_work_sort_order_migrated'`)
@@ -595,6 +648,88 @@ function seedSampleWorks(): void {
   });
 }
 
+function seedSampleSeriesAndCommentsOnce(): void {
+  const flag = db
+    .prepare(`SELECT value FROM platform_settings WHERE key = '_internal_sample_series_comments_v1'`)
+    .get() as { value: string } | undefined;
+  if (flag?.value === '1') return;
+
+  db.prepare(
+    `UPDATE work_items SET series_id = 'series-radio-stories', series_order = 1 WHERE is_sample = 1 AND content_type = 'audio' AND title LIKE '%الإذاعة%' AND series_id = ''`
+  ).run();
+  db.prepare(
+    `UPDATE work_items SET series_id = 'series-radio-stories', series_order = 2 WHERE is_sample = 1 AND content_type = 'audio' AND title LIKE '%بودكاست%' AND series_id = ''`
+  ).run();
+  db.prepare(
+    `UPDATE work_items SET series_id = 'series-science-lab', series_order = 1 WHERE is_sample = 1 AND title LIKE '%الري الذكي%' AND series_id = ''`
+  ).run();
+  db.prepare(
+    `UPDATE work_items SET series_id = 'series-science-lab', series_order = 2 WHERE is_sample = 1 AND title LIKE '%الروبوت%' AND series_id = ''`
+  ).run();
+
+  const existingComments = db.prepare('SELECT COUNT(*) as c FROM work_comments').get() as { c: number };
+  if (existingComments.c === 0) {
+    const firstSample = db
+      .prepare(`SELECT id FROM work_items WHERE status = 'published' ORDER BY id ASC LIMIT 1`)
+      .get() as { id: number } | undefined;
+    if (firstSample) {
+      db.prepare(
+        `INSERT INTO work_comments (work_id, author_name, author_role, message, status)
+         VALUES (?, ?, ?, ?, 'approved')`
+      ).run(
+        firstSample.id,
+        'أسرة التلميذة سلمى',
+        'ولي أمر',
+        'عمل علمي رائع يشجع أبناءنا على الابتكار والحفاظ على البيئة، كل التوفيق للفريق!'
+      );
+    }
+  }
+
+  db.prepare(
+    `INSERT OR REPLACE INTO platform_settings (key, value) VALUES ('_internal_sample_series_comments_v1', '1')`
+  ).run();
+}
+
+export function buildPublicWorkVisibilitySql(alias = 'w.', nowIso = new Date().toISOString()): {
+  sql: string;
+  params: [string, string];
+} {
+  const col = (name: string) => `${alias}${name}`;
+  return {
+    sql: `((${col('status')} = 'published' AND (${col('publish_at')} = '' OR ${col('publish_at')} <= ?)) OR (${col('status')} = 'scheduled' AND ${col('publish_at')} != '' AND ${col('publish_at')} <= ?))`,
+    params: [nowIso, nowIso],
+  };
+}
+
+export function recordAuditLog(entry: {
+  actorUsername: string;
+  actorDisplayName?: string;
+  actionType: string;
+  entityType: string;
+  entityId?: string | number;
+  entityTitle?: string;
+  details?: string;
+}): void {
+  try {
+    const settings = getSettings();
+    if (settings.audit_log_enabled === '0') return;
+    db.prepare(
+      `INSERT INTO audit_logs (actor_username, actor_display_name, action_type, entity_type, entity_id, entity_title, details)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      entry.actorUsername.slice(0, 80),
+      (entry.actorDisplayName || entry.actorUsername).slice(0, 100),
+      entry.actionType.slice(0, 40),
+      entry.entityType.slice(0, 40),
+      String(entry.entityId ?? '').slice(0, 80),
+      (entry.entityTitle || '').slice(0, 160),
+      (entry.details || '').slice(0, 320)
+    );
+  } catch {
+    // non-fatal audit log write
+  }
+}
+
 export function getSettings(): PlatformSettings {
   const rows = db
     .prepare(`SELECT key, value FROM platform_settings WHERE key NOT LIKE '_internal_%'`)
@@ -618,9 +753,10 @@ export function getPublicSiteStats(): PublicSiteStats {
     `)
     .get() as Record<string, number> | undefined;
 
+  const vis = buildPublicWorkVisibilitySql('');
   const viewsRow = db
-    .prepare(`SELECT COALESCE(SUM(views_count), 0) AS total_work_views FROM work_items WHERE status = 'published'`)
-    .get() as Record<string, number> | undefined;
+    .prepare(`SELECT COALESCE(SUM(views_count), 0) AS total_work_views FROM work_items WHERE ${vis.sql}`)
+    .get(...vis.params) as Record<string, number> | undefined;
 
   return {
     total_site_visits: Number(visitRow?.total_site_visits || 0),
@@ -675,6 +811,9 @@ export function mapWorkRow(row: Record<string, unknown>): WorkItem {
     grade_level: String(row.grade_level || ''),
     class_section: String(row.class_section || ''),
     publish_date: String(row.publish_date || ''),
+    publish_at: String(row.publish_at || ''),
+    series_id: String(row.series_id || ''),
+    series_order: Number(row.series_order || 1),
     content_type: row.content_type as ContentType,
     source_method: row.source_method as SourceMethod,
     original_url: String(row.original_url || ''),
@@ -696,8 +835,11 @@ export function mapWorkRow(row: Record<string, unknown>): WorkItem {
     embed_note: String(row.embed_note || ''),
     views_count: Number(row.views_count || 0),
     likes_count: Number(row.likes_count || 0),
+    comments_count: row.comments_count !== undefined ? Number(row.comments_count || 0) : undefined,
     sort_order: Number(row.sort_order || 0),
     is_sample: Boolean(row.is_sample),
+    created_by: String(row.created_by || ''),
+    approved_by: String(row.approved_by || ''),
     created_at: String(row.created_at || ''),
     updated_at: String(row.updated_at || ''),
   };
@@ -718,13 +860,16 @@ export function getCategoriesWithCounts(publishedOnly: boolean): Category[] {
     );
   }
 
-  const workRows = db
-    .prepare(
-      publishedOnly
-        ? `SELECT id, category_id, subcategory_id, extra_category_ids FROM work_items WHERE status = 'published'`
-        : `SELECT id, category_id, subcategory_id, extra_category_ids FROM work_items`
-    )
-    .all() as Array<Record<string, unknown>>;
+  const vis = buildPublicWorkVisibilitySql('');
+  const workRows = (publishedOnly
+    ? db
+        .prepare(
+          `SELECT id, category_id, subcategory_id, extra_category_ids FROM work_items WHERE ${vis.sql} AND embed_status != 'blocked'`
+        )
+        .all(...vis.params)
+    : db
+        .prepare(`SELECT id, category_id, subcategory_id, extra_category_ids FROM work_items`)
+        .all()) as Array<Record<string, unknown>>;
 
   const countMap = new Map<number, Set<number>>();
   const addWorkToCat = (catId: number, workId: number) => {

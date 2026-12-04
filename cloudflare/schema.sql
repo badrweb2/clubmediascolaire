@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS work_items (
   grade_level TEXT NOT NULL DEFAULT '',
   class_section TEXT NOT NULL DEFAULT '',
   publish_date TEXT NOT NULL DEFAULT (date('now')),
+  publish_at TEXT NOT NULL DEFAULT '',
+  series_id TEXT NOT NULL DEFAULT '',
+  series_order INTEGER NOT NULL DEFAULT 1,
   content_type TEXT NOT NULL,
   source_method TEXT NOT NULL,
   original_url TEXT NOT NULL,
@@ -61,6 +64,8 @@ CREATE TABLE IF NOT EXISTS work_items (
   likes_count INTEGER NOT NULL DEFAULT 0,
   sort_order INTEGER NOT NULL DEFAULT 0,
   is_sample INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL DEFAULT '',
+  approved_by TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -82,5 +87,37 @@ CREATE TABLE IF NOT EXISTS radio_requests (
   message TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
   admin_note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS work_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  work_id INTEGER NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
+  author_name TEXT NOT NULL,
+  author_role TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  admin_note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS competition_votes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  competition_id TEXT NOT NULL,
+  work_id INTEGER NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
+  voter_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(competition_id, voter_hash)
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_username TEXT NOT NULL,
+  actor_display_name TEXT NOT NULL DEFAULT '',
+  action_type TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL DEFAULT '',
+  entity_title TEXT NOT NULL DEFAULT '',
+  details TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

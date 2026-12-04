@@ -1,19 +1,40 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, Eye, Heart, Share2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Eye,
+  Heart,
+  ListVideo,
+  Share2,
+  Users,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { MediaPlayer } from '../../components/MediaPlayer.tsx';
 import { WorkCard } from '../../components/WorkCard.tsx';
+import { WorkCommentsSection } from '../../components/WorkCommentsSection.tsx';
 import { CONTENT_TYPE_LABELS, formatArabicDate } from '../../lib/mediaUtils.ts';
 import { getCornerTargetForCategory } from '../../lib/categoryMapping.ts';
 import { hasLikedWork, markWorkLiked } from '../../lib/likesClient.ts';
 import { isSettingEnabled } from '../../lib/settingsDefaults.ts';
 import { resolveBackgroundStyle, resolveCardRadiusClass } from '../../lib/themePresets.ts';
-import type { WorkItem } from '../../types.ts';
+import type {
+  CommentsPlacement,
+  CommentsStyle,
+  SchoolClubItem,
+  WorkCommentItem,
+  WorkItem,
+  WorkSeriesItem,
+} from '../../types.ts';
 
 export function WorkDetailPage({ workId }: { workId: number }) {
   const { navigate, lastPublicRoute, settings, categories } = useApp();
   const [item, setItem] = useState<WorkItem | null>(null);
   const [related, setRelated] = useState<WorkItem[]>([]);
+  const [comments, setComments] = useState<WorkCommentItem[]>([]);
+  const [seriesInfo, setSeriesInfo] = useState<WorkSeriesItem | null>(null);
+  const [seriesWorks, setSeriesWorks] = useState<WorkItem[]>([]);
+  const [matchingClubs, setMatchingClubs] = useState<SchoolClubItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
@@ -36,12 +57,23 @@ export function WorkDetailPage({ workId }: { workId: number }) {
           const data = (await res.json().catch(() => ({}))) as { error?: string };
           throw new Error(data.error || 'الإنتاج المطلوب غير متاح.');
         }
-        return res.json() as Promise<{ item: WorkItem; related: WorkItem[] }>;
+        return res.json() as Promise<{
+          item: WorkItem;
+          related: WorkItem[];
+          comments?: WorkCommentItem[];
+          seriesInfo?: WorkSeriesItem | null;
+          seriesWorks?: WorkItem[];
+          matchingClubs?: SchoolClubItem[];
+        }>;
       })
       .then((data) => {
         if (!active) return;
         setItem(data.item);
         setRelated(data.related || []);
+        setComments(Array.isArray(data.comments) ? data.comments : []);
+        setSeriesInfo(data.seriesInfo || null);
+        setSeriesWorks(Array.isArray(data.seriesWorks) ? data.seriesWorks : []);
+        setMatchingClubs(Array.isArray(data.matchingClubs) ? data.matchingClubs : []);
 
         if (countedWorkIdRef.current !== workId) {
           countedWorkIdRef.current = workId;
@@ -319,6 +351,106 @@ export function WorkDetailPage({ workId }: { workId: number }) {
           extraMedia={item.extra_media}
         />
 
+        {/* Series / Playlist Episode Navigation Bar */}
+        {seriesInfo && seriesWorks.length > 0 && (() => {
+          const currentEpIdx = seriesWorks.findIndex((w) => w.id === item.id);
+          const prevEp = currentEpIdx > 0 ? seriesWorks[currentEpIdx - 1] : null;
+          const nextEp =
+            currentEpIdx >= 0 && currentEpIdx < seriesWorks.length - 1
+              ? seriesWorks[currentEpIdx + 1]
+              : null;
+
+          return (
+            <div
+              style={cardBgStyle}
+              className={`bg-white border border-blue-200 ${radiusClass} p-5 space-y-4 shadow-xs`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    style={{ backgroundColor: seriesInfo.accent_color || '#1E40AF' }}
+                    className="w-9 h-9 rounded-xl text-white flex items-center justify-center shrink-0"
+                  >
+                    <ListVideo className="w-5 h-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-[#1E40AF]">
+                      ضمن سلسلة: {seriesInfo.title}
+                    </div>
+                    <div className="text-xs text-slate-600 tabular-nums">
+                      الحلقة {currentEpIdx >= 0 ? currentEpIdx + 1 : 1} من {seriesWorks.length}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!prevEp}
+                    onClick={() => prevEp && navigate(`/work/${prevEp.id}`)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                  >
+                    <ArrowRight className="w-3.5 h-3.5" />
+                    <span>الحلقة السابقة</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!nextEp}
+                    onClick={() => nextEp && navigate(`/work/${nextEp.id}`)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1E40AF] text-white text-xs font-bold hover:bg-[#1E3A8A] disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                  >
+                    <span>الحلقة التالية</span>
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/series?id=${encodeURIComponent(seriesInfo.id)}`)}
+                    className="px-3 py-2 rounded-xl border border-blue-200 text-xs font-semibold text-[#1E40AF] hover:bg-blue-50 cursor-pointer"
+                  >
+                    صفحة السلسلة
+                  </button>
+                </div>
+              </div>
+
+              {seriesWorks.length > 1 && (
+                <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+                  {seriesWorks.map((ep, idx) => {
+                    const isCurrent = ep.id === item.id;
+                    return (
+                      <button
+                        key={ep.id}
+                        type="button"
+                        onClick={() => !isCurrent && navigate(`/work/${ep.id}`)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                          isCurrent
+                            ? 'bg-[#1E40AF] text-white font-bold'
+                            : 'bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-[#1E40AF]'
+                        }`}
+                      >
+                        {ep.series_order || idx + 1}. {ep.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Optional Encouraging Comments directly below player */}
+        {isSettingEnabled(settings.comments_enabled) &&
+          (settings.comments_placement as CommentsPlacement) === 'below_player' && (
+            <WorkCommentsSection
+              workId={item.id}
+              title={settings.comments_title || 'عبارات التشجيع والرسائل التربوية'}
+              styleMode={(settings.comments_style as CommentsStyle) || 'cards'}
+              showRole={settings.comments_show_role !== '0'}
+              comments={comments}
+              cardBgStyle={cardBgStyle}
+              radiusClass={radiusClass}
+            />
+          )}
+
         {/* Description & Structured Accession Metadata */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-2">
           <div
@@ -422,10 +554,42 @@ export function WorkDetailPage({ workId }: { workId: number }) {
                   </dd>
                 </div>
               )}
+              {matchingClubs.length > 0 && (
+                <div className="py-3 flex items-start justify-between gap-4">
+                  <dt className="text-slate-500 shrink-0">الأندية المرتبطة</dt>
+                  <dd className="font-medium text-slate-900 text-left flex flex-wrap justify-end gap-1.5">
+                    {matchingClubs.map((club) => (
+                      <button
+                        key={club.id}
+                        type="button"
+                        onClick={() => navigate(`/clubs?club=${encodeURIComponent(club.slug || club.id)}`)}
+                        className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                      >
+                        <Users className="w-3 h-3" />
+                        <span>{club.name}</span>
+                      </button>
+                    ))}
+                  </dd>
+                </div>
+              )}
             </dl>
           </div>
         </div>
       </article>
+
+      {/* Optional Encouraging Comments below work details (default placement) */}
+      {isSettingEnabled(settings.comments_enabled) &&
+        (settings.comments_placement as CommentsPlacement) !== 'below_player' && (
+          <WorkCommentsSection
+            workId={item.id}
+            title={settings.comments_title || 'عبارات التشجيع والرسائل التربوية'}
+            styleMode={(settings.comments_style as CommentsStyle) || 'cards'}
+            showRole={settings.comments_show_role !== '0'}
+            comments={comments}
+            cardBgStyle={cardBgStyle}
+            radiusClass={radiusClass}
+          />
+        )}
 
       {/* Related Works */}
       {related.length > 0 && (

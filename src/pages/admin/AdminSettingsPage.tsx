@@ -12,13 +12,17 @@ import {
   Edit3,
   ExternalLink,
   EyeOff,
+  FileSpreadsheet,
   Image as ImageIcon,
   Images,
   Info,
   KeyRound,
+  Layers,
   LayoutTemplate,
   Link2,
+  ListOrdered,
   Megaphone,
+  MessageSquare,
   MessageSquareHeart,
   Palette,
   Plus,
@@ -30,6 +34,7 @@ import {
   Sliders,
   Sparkles,
   Trash2,
+  Trophy,
   Upload,
   UserPlus,
   Users,
@@ -47,9 +52,12 @@ import {
   ADMIN_PERMISSION_LABELS,
   ALL_ADMIN_PERMISSIONS,
   BUILTIN_NAV_ITEMS,
+  DEFAULT_COMPETITIONS,
   DEFAULT_EVENTS_CALENDAR,
   DEFAULT_PLATFORM_SETTINGS,
   DEFAULT_RADIO_SCHEDULE,
+  DEFAULT_SCHOOL_CLUBS,
+  DEFAULT_SERIES_ITEMS,
   DEFAULT_SOCIAL_LINKS,
   EVENTS_CARD_THEME_OPTIONS,
   GALLERY_LAYOUT_OPTIONS,
@@ -59,6 +67,8 @@ import {
   isSafeSocialUrl,
   isSettingEnabled,
   parseAnnouncementMessages,
+  parseClubsListJson,
+  parseCompetitionsJson,
   parseCustomNavItems,
   parseEventsCalendarJson,
   parseFaqJson,
@@ -67,6 +77,7 @@ import {
   parseHiddenNavKeys,
   parseRadioCategoryIdsJson,
   parseRadioScheduleJson,
+  parseSeriesItemsJson,
   parseSocialLinksJson,
   resolveAnnouncementDurationSec,
 } from '../../lib/settingsDefaults.ts';
@@ -89,6 +100,7 @@ import { resolveEventsThemeStyles } from '../../components/EventsCountdownSectio
 import type {
   AdminPermission,
   AdminUserSummary,
+  CompetitionItem,
   CustomNavItem,
   EventsCardRadius,
   EventsCardShadow,
@@ -100,9 +112,13 @@ import type {
   PlatformSettings,
   RadioRequestItem,
   RadioScheduleItem,
+  SchoolClubItem,
   SocialIconKey,
   SocialLinkItem,
   UiSoundPreset,
+  WorkCommentItem,
+  WorkItem,
+  WorkSeriesItem,
 } from '../../types.ts';
 
 const HERO_PRESETS = [
@@ -139,6 +155,8 @@ const INTERNAL_ROUTE_OPTIONS = [
   { value: '/competitions', label: 'قسم المسابقات' },
   { value: '/designs', label: 'قسم التصاميم والإبداعات' },
   { value: '/works', label: 'المعرض الكامل' },
+  { value: '/series', label: 'السلاسل وقوائم التشغيل' },
+  { value: '/clubs', label: 'الأندية المدرسية المستقلة' },
   { value: '/students', label: 'ركن التلميذ المبدع ولوحة الشرف' },
   { value: '/events', label: 'تقويم الأنشطة والعد التنازلي' },
   { value: '/radio-bara3im-aljanoub', label: 'إذاعة براعم الجنوب (صفحة مستقلة)' },
@@ -185,7 +203,7 @@ const BACKGROUND_FIELDS: Array<{
   },
 ];
 
-type SettingsTab = 'identity' | 'sections' | 'radio' | 'about' | 'security';
+type SettingsTab = 'identity' | 'sections' | 'community' | 'radio' | 'about' | 'security';
 
 export function AdminSettingsPage() {
   const {
@@ -217,6 +235,14 @@ export function AdminSettingsPage() {
   const [radioCategoryIds, setRadioCategoryIds] = useState<number[]>([]);
   const [eventsList, setEventsList] = useState<PlatformEventItem[]>(DEFAULT_EVENTS_CALENDAR);
   const [scheduleList, setScheduleList] = useState<RadioScheduleItem[]>(DEFAULT_RADIO_SCHEDULE);
+  const [seriesList, setSeriesList] = useState<WorkSeriesItem[]>(DEFAULT_SERIES_ITEMS);
+  const [clubsList, setClubsList] = useState<SchoolClubItem[]>(DEFAULT_SCHOOL_CLUBS);
+  const [competitionsList, setCompetitionsList] = useState<CompetitionItem[]>(DEFAULT_COMPETITIONS);
+  const [nomineeWorks, setNomineeWorks] = useState<WorkItem[]>([]);
+  const [commentsList, setCommentsList] = useState<WorkCommentItem[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentsFilter, setCommentsFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [commentActionId, setCommentActionId] = useState<number | null>(null);
   const [radioRequestsList, setRadioRequestsList] = useState<RadioRequestItem[]>([]);
   const [radioRequestsLoading, setRadioRequestsLoading] = useState(false);
   const [radioRequestsFilter, setRadioRequestsFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
@@ -299,6 +325,9 @@ export function AdminSettingsPage() {
         setRadioCategoryIds(parseRadioCategoryIdsJson(res.settings.radio_category_ids_json));
         setEventsList(parseEventsCalendarJson(res.settings.events_calendar_json));
         setScheduleList(parseRadioScheduleJson(res.settings.radio_schedule_json));
+        setSeriesList(parseSeriesItemsJson(res.settings.series_items_json));
+        setClubsList(parseClubsListJson(res.settings.clubs_list_json));
+        setCompetitionsList(parseCompetitionsJson(res.settings.competitions_json));
       })
       .catch(() => {})
       .finally(() => setLoading(false));
@@ -313,6 +342,22 @@ export function AdminSettingsPage() {
       .finally(() => setRadioRequestsLoading(false));
   }, [apiFetch, canManageSettings]);
 
+  const loadComments = useCallback(() => {
+    if (!canManageSettings) return;
+    setCommentsLoading(true);
+    apiFetch<{ items: WorkCommentItem[] }>('/api/admin/comments')
+      .then((res) => setCommentsList(res.items || []))
+      .catch(() => {})
+      .finally(() => setCommentsLoading(false));
+  }, [apiFetch, canManageSettings]);
+
+  const loadNomineeWorks = useCallback(() => {
+    if (!canManageSettings) return;
+    apiFetch<{ items: WorkItem[] }>('/api/public/works?limit=200')
+      .then((res) => setNomineeWorks(res.items || []))
+      .catch(() => {});
+  }, [apiFetch, canManageSettings]);
+
   const loadUsers = useCallback(() => {
     if (!canManageUsers || auth.envManaged) return;
     setUsersLoading(true);
@@ -325,7 +370,9 @@ export function AdminSettingsPage() {
   useEffect(() => {
     loadSettings();
     loadRadioRequests();
-  }, [loadSettings, loadRadioRequests]);
+    loadComments();
+    loadNomineeWorks();
+  }, [loadSettings, loadRadioRequests, loadComments, loadNomineeWorks]);
 
   useEffect(() => {
     loadUsers();
@@ -399,6 +446,47 @@ export function AdminSettingsPage() {
         }))
         .filter((slot) => slot.program_name);
 
+      const cleanedSeries = seriesList
+        .map((s, idx) => ({
+          id: s.id?.trim() || `series-${idx + 1}`,
+          title: s.title.trim(),
+          description: s.description.trim(),
+          cover_url: normalizeImageUrl(s.cover_url || ''),
+          accent_color: /^#[0-9a-fA-F]{6}$/.test(s.accent_color || '') ? s.accent_color : '#1E40AF',
+          enabled: s.enabled !== false,
+        }))
+        .filter((s) => s.title);
+
+      const cleanedClubs = clubsList
+        .map((c, idx) => ({
+          id: c.id?.trim() || `club-${idx + 1}`,
+          name: c.name.trim(),
+          slug: c.slug?.trim() || `club-${idx + 1}`,
+          tagline: c.tagline.trim(),
+          goals: c.goals.trim(),
+          supervisor: c.supervisor.trim(),
+          members: Array.isArray(c.members) ? c.members.map((m) => m.trim()).filter(Boolean) : [],
+          category_ids: Array.isArray(c.category_ids) ? c.category_ids : [],
+          accent_color: /^#[0-9a-fA-F]{6}$/.test(c.accent_color || '') ? c.accent_color : '#1E40AF',
+          emblem: c.emblem?.trim() || 'users',
+          cover_url: normalizeImageUrl(c.cover_url || ''),
+          enabled: c.enabled !== false,
+        }))
+        .filter((c) => c.name);
+
+      const cleanedCompetitions = competitionsList
+        .map((comp, idx) => ({
+          id: comp.id?.trim() || `comp-${idx + 1}`,
+          title: comp.title.trim(),
+          description: comp.description.trim(),
+          badge_label: comp.badge_label.trim() || 'مسابقة تفاعلية',
+          end_date_iso: comp.end_date_iso.trim(),
+          status: comp.status || 'active',
+          work_ids: Array.isArray(comp.work_ids) ? comp.work_ids : [],
+          enabled: comp.enabled !== false,
+        }))
+        .filter((comp) => comp.title);
+
       const normalizedForm: PlatformSettings = {
         ...merged,
         hero_cover_url: normalizeImageUrl(merged.hero_cover_url),
@@ -420,6 +508,9 @@ export function AdminSettingsPage() {
         radio_category_ids_json: JSON.stringify(radioCategoryIds),
         events_calendar_json: JSON.stringify(cleanedEvents),
         radio_schedule_json: JSON.stringify(cleanedSchedule),
+        series_items_json: JSON.stringify(cleanedSeries),
+        clubs_list_json: JSON.stringify(cleanedClubs),
+        competitions_json: JSON.stringify(cleanedCompetitions),
       };
 
       const res = await apiFetch<{ settings: PlatformSettings }>('/api/admin/settings', {
@@ -436,6 +527,9 @@ export function AdminSettingsPage() {
       setRadioCategoryIds(parseRadioCategoryIdsJson(res.settings.radio_category_ids_json));
       setEventsList(parseEventsCalendarJson(res.settings.events_calendar_json));
       setScheduleList(parseRadioScheduleJson(res.settings.radio_schedule_json));
+      setSeriesList(parseSeriesItemsJson(res.settings.series_items_json));
+      setClubsList(parseClubsListJson(res.settings.clubs_list_json));
+      setCompetitionsList(parseCompetitionsJson(res.settings.competitions_json));
       setUiSoundPreset(res.settings.ui_sound_preset);
       await refreshPublicBootstrap();
       setFeedback({
@@ -845,6 +939,47 @@ export function AdminSettingsPage() {
     }
   };
 
+  const handleUpdateCommentStatus = async (
+    commentId: number,
+    status: 'approved' | 'rejected' | 'pending'
+  ) => {
+    setCommentActionId(commentId);
+    try {
+      const res = await apiFetch<{ item: WorkCommentItem }>(
+        `/api/admin/comments/${commentId}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ status }),
+        }
+      );
+      setCommentsList((prev) =>
+        prev.map((c) => (c.id === commentId ? { ...c, ...res.item } : c))
+      );
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر تحديث حالة التعليق.',
+      });
+    } finally {
+      setCommentActionId(null);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: number) => {
+    setCommentActionId(commentId);
+    try {
+      await apiFetch(`/api/admin/comments/${commentId}`, { method: 'DELETE' });
+      setCommentsList((prev) => prev.filter((c) => c.id !== commentId));
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر حذف التعليق.',
+      });
+    } finally {
+      setCommentActionId(null);
+    }
+  };
+
   const handleExportBackup = async () => {
     setBackupFeedback(null);
     setBackupBusy(true);
@@ -895,6 +1030,7 @@ export function AdminSettingsPage() {
       setBackupImportFile(null);
       loadSettings();
       loadRadioRequests();
+      loadComments();
       await refreshPublicBootstrap();
       setBackupFeedback({
         type: 'success',
@@ -918,6 +1054,7 @@ export function AdminSettingsPage() {
   }> = [
     { id: 'identity', label: 'الهوية والخلفيات والثيمات', icon: Palette, visible: canManageSettings },
     { id: 'sections', label: 'القائمة والأقسام وإعدادات أخرى', icon: LayoutTemplate, visible: canManageSettings },
+    { id: 'community', label: 'السلاسل والأندية والمسابقات والتعليقات', icon: Trophy, visible: canManageSettings },
     { id: 'radio', label: 'لوحة تحكم الراديو المباشر', icon: Radio, visible: canManageSettings },
     { id: 'about', label: 'حول المنصة والإشراف والأسئلة', icon: Info, visible: canManageSettings },
     {
@@ -3956,6 +4093,38 @@ export function AdminSettingsPage() {
                         }
                         className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm"
                       />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-2.5">
+                        <label className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={form.radio_ticker_include_requests !== '0'}
+                            onChange={() =>
+                              setForm((f) => ({
+                                ...f,
+                                radio_ticker_include_requests:
+                                  f.radio_ticker_include_requests === '0' ? '1' : '0',
+                              }))
+                            }
+                            className="w-4 h-4 accent-[#1E40AF]"
+                          />
+                          <span>دمج الإهداءات والاقتراحات المعتمدة تلقائياً بالتناوب داخل شريط الراديو</span>
+                        </label>
+                        <label className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={form.radio_ticker_include_comments !== '0'}
+                            onChange={() =>
+                              setForm((f) => ({
+                                ...f,
+                                radio_ticker_include_comments:
+                                  f.radio_ticker_include_comments === '0' ? '1' : '0',
+                              }))
+                            }
+                            className="w-4 h-4 accent-[#1E40AF]"
+                          />
+                          <span>دمج العبارات التشجيعية المعتمدة تلقائياً بالتناوب داخل شريط الراديو</span>
+                        </label>
+                      </div>
                     </div>
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -4955,6 +5124,1453 @@ export function AdminSettingsPage() {
                         />
                       </div>
                     ))}
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {/* TAB 6: Community, Series, Clubs, Competitions, Moderation & Governance */}
+            {activeTab === 'community' && (
+              <div className="space-y-6">
+                {/* 1. Encouraging Comments Settings & Moderation Queue */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                      <MessageSquare className="w-5 h-5 text-[#1E40AF]" />
+                      <span>العبارات التشجيعية الخاضعة للمراجعة ومراقبة التعليقات</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      يتيح للأسر والأساتذة كتابة عبارات تشجيعية أسفل الإنتاجات، ولا تظهر للزوار إلا بعد اعتمادها من هنا.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.comments_enabled !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            comments_enabled: f.comments_enabled === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>تفعيل صندوق الكلمات التشجيعية أسفل الأعمال</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.comments_show_role !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            comments_show_role: f.comments_show_role === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>إظهار صفة الكاتب (ولي أمر / أستاذ / تلميذ)</span>
+                    </label>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        عنوان قسم التشجيعات
+                      </label>
+                      <input
+                        type="text"
+                        value={form.comments_title}
+                        onChange={(e) => setForm((f) => ({ ...f, comments_title: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        مكان الظهور في صفحة العمل
+                      </label>
+                      <select
+                        value={form.comments_placement || 'below_details'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, comments_placement: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="below_details">أسفل بطاقة تفاصيل العمل (الافتراضي)</option>
+                        <option value="below_player">مباشرة أسفل المشغل</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        شكل عرض التعليقات
+                      </label>
+                      <select
+                        value={form.comments_style || 'cards'}
+                        onChange={(e) => setForm((f) => ({ ...f, comments_style: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="cards">بطاقات واضحة ومنفصلة</option>
+                        <option value="compact">قائمة مدمجة</option>
+                        <option value="timeline">خط زمني أنيق</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        الحد الأقصى للتعليقات الظاهرة
+                      </label>
+                      <select
+                        value={form.comments_limit || '20'}
+                        onChange={(e) => setForm((f) => ({ ...f, comments_limit: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="10">10 تعليقات</option>
+                        <option value="20">20 تعليقاً</option>
+                        <option value="40">40 تعليقاً</option>
+                        <option value="100">100 تعليق</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Comments Moderation Queue */}
+                  <div className="pt-4 border-t border-slate-100 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'all', label: `الكل (${commentsList.length})` },
+                            {
+                              id: 'pending',
+                              label: `قيد المراجعة (${commentsList.filter((c) => c.status === 'pending').length})`,
+                            },
+                            {
+                              id: 'approved',
+                              label: `معتمد (${commentsList.filter((c) => c.status === 'approved').length})`,
+                            },
+                            {
+                              id: 'rejected',
+                              label: `مرفوض (${commentsList.filter((c) => c.status === 'rejected').length})`,
+                            },
+                          ] as const
+                        ).map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setCommentsFilter(tab.id)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
+                              commentsFilter === tab.id
+                                ? 'bg-[#1E40AF] text-white border-[#1E40AF]'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={loadComments}
+                        disabled={commentsLoading}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{commentsLoading ? 'جاري التحديث...' : 'تحديث التعليقات'}</span>
+                      </button>
+                    </div>
+
+                    {commentsList.filter(
+                      (c) => commentsFilter === 'all' || c.status === commentsFilter
+                    ).length === 0 ? (
+                      <div className="p-5 rounded-xl border border-slate-200 bg-slate-50 text-center text-xs text-slate-500">
+                        لا توجد عبارات تشجيعية في هذه القائمة حالياً.
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+                        {commentsList
+                          .filter(
+                            (c) => commentsFilter === 'all' || c.status === commentsFilter
+                          )
+                          .map((c) => {
+                            const badge =
+                              c.status === 'approved'
+                                ? { label: 'معتمد ومنشور', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
+                                : c.status === 'rejected'
+                                  ? { label: 'مرفوض', cls: 'bg-rose-50 text-rose-700 border-rose-200' }
+                                  : { label: 'قيد المراجعة', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
+                            const busy = commentActionId === c.id;
+                            return (
+                              <div
+                                key={c.id}
+                                className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-xs sm:text-sm font-bold text-slate-900">
+                                      {c.author_name}
+                                    </span>
+                                    {c.author_role && (
+                                      <span className="text-[11px] text-slate-500">
+                                        ({c.author_role})
+                                      </span>
+                                    )}
+                                    <span className={`text-[11px] px-2 py-0.5 rounded border ${badge.cls}`}>
+                                      {badge.label}
+                                    </span>
+                                    {c.work_title && (
+                                      <span className="text-[11px] px-2 py-0.5 rounded bg-blue-50 text-[#1E40AF] border border-blue-100">
+                                        على: {c.work_title}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="text-[11px] text-slate-400 font-mono" dir="ltr">
+                                    {c.created_at.slice(0, 16).replace('T', ' ')}
+                                  </span>
+                                </div>
+                                <p className="text-xs sm:text-sm text-slate-700 bg-white p-2.5 rounded-lg border border-slate-200/80">
+                                  {c.message}
+                                </p>
+                                <div className="flex flex-wrap items-center justify-end gap-2">
+                                  {c.status !== 'approved' && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => handleUpdateCommentStatus(c.id, 'approved')}
+                                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                                    >
+                                      <Check className="w-3.5 h-3.5" />
+                                      <span>اعتماد ونشر</span>
+                                    </button>
+                                  )}
+                                  {c.status !== 'rejected' && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => handleUpdateCommentStatus(c.id, 'rejected')}
+                                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-medium hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                      <span>رفض</span>
+                                    </button>
+                                  )}
+                                  <ConfirmDeleteDropdown
+                                    message="هل تريد حذف هذه العبارة التشجيعية نهائياً؟"
+                                    onConfirm={() => handleDeleteComment(c.id)}
+                                    renderTrigger={({ onClick }) => (
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={onClick}
+                                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-rose-200 bg-white text-rose-700 text-xs font-medium hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <span>حذف</span>
+                                      </button>
+                                    )}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                {/* 2. Series & Playlists System */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                        <ListOrdered className="w-5 h-5 text-[#1E40AF]" />
+                        <span>نظام السلاسل وقوائم التشغيل التعليمية (/series)</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-1">
+                        تجميع الأعمال المترابطة في سلاسل مرتبة مع أزرار «الحلقة التالية» و«الحلقة السابقة» داخل مشغل كل عمل.
+                      </p>
+                    </div>
+                    <a
+                      href="/series"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>معاينة صفحة السلاسل</span>
+                    </a>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.series_enabled !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            series_enabled: f.series_enabled === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>تفعيل نظام السلاسل</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.series_show_in_nav !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            series_show_in_nav: f.series_show_in_nav === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>إظهار رابط السلاسل بالقائمة</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.series_show_count !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            series_show_count: f.series_show_count === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>عرض عدد الحلقات</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.series_show_description !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            series_show_description:
+                              f.series_show_description === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>عرض وصف السلسلة</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        عنوان قسم السلاسل
+                      </label>
+                      <input
+                        type="text"
+                        value={form.series_title}
+                        onChange={(e) => setForm((f) => ({ ...f, series_title: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        مكان الظهور
+                      </label>
+                      <select
+                        value={form.series_placement || 'home_bottom'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, series_placement: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="home_top">أعلى الصفحة الرئيسية</option>
+                        <option value="home_bottom">أسفل الصفحة الرئيسية</option>
+                        <option value="both">أعلى وأسفل الصفحة الرئيسية</option>
+                        <option value="page_only">في صفحة السلاسل المستقلة فقط</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        شكل العرض
+                      </label>
+                      <select
+                        value={form.series_style || 'cards'}
+                        onChange={(e) => setForm((f) => ({ ...f, series_style: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="cards">بطاقات مرئية مع غلاف</option>
+                        <option value="list">قائمة تفصيلية</option>
+                        <option value="compact">شبكة مدمجة</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Series CRUD List */}
+                  <div className="space-y-3 pt-2 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs sm:text-sm font-bold text-slate-800">
+                        قائمة السلاسل التربوية ({seriesList.length})
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSeriesList(DEFAULT_SERIES_ITEMS)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>استعادة الافتراضية</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSeriesList((prev) => [
+                              ...prev,
+                              {
+                                id: `series-${Date.now()}`,
+                                title: '',
+                                description: '',
+                                cover_url: '',
+                                accent_color: '#1E40AF',
+                                enabled: true,
+                              },
+                            ])
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1E40AF] text-white text-xs font-medium hover:bg-[#1E3A8A] cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>إضافة سلسلة جديدة</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      {seriesList.map((sr, idx) => (
+                        <div
+                          key={sr.id}
+                          className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={sr.enabled !== false}
+                                onChange={() =>
+                                  setSeriesList((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx ? { ...x, enabled: !(x.enabled !== false) } : x
+                                    )
+                                  )
+                                }
+                                className="w-4 h-4 accent-[#1E40AF]"
+                              />
+                              <span>سلسلة #{idx + 1}</span>
+                              <span dir="ltr" className="text-[11px] font-mono text-slate-400">
+                                ({sr.id})
+                              </span>
+                            </label>
+                            <ConfirmDeleteDropdown
+                              message={`هل تريد حذف السلسلة «${sr.title || idx + 1}»؟`}
+                              onConfirm={() =>
+                                setSeriesList((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              renderTrigger={({ onClick }) => (
+                                <button
+                                  type="button"
+                                  onClick={onClick}
+                                  className="p-1.5 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            />
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <input
+                              type="text"
+                              value={sr.title}
+                              onChange={(e) =>
+                                setSeriesList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, title: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="اسم السلسلة *"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            />
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={sr.cover_url}
+                              onChange={(e) =>
+                                setSeriesList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, cover_url: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="رابط صورة الغلاف (اختياري)"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                            />
+                            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-300 bg-white">
+                              <span className="text-xs text-slate-600">لون الشارة:</span>
+                              <input
+                                type="color"
+                                value={/^#[0-9a-fA-F]{6}$/.test(sr.accent_color || '') ? sr.accent_color : '#1E40AF'}
+                                onChange={(e) =>
+                                  setSeriesList((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx ? { ...x, accent_color: e.target.value } : x
+                                    )
+                                  )
+                                }
+                                className="w-7 h-7 rounded border border-slate-200 cursor-pointer"
+                              />
+                            </div>
+                          </div>
+                          <input
+                            type="text"
+                            value={sr.description}
+                            onChange={(e) =>
+                              setSeriesList((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx ? { ...x, description: e.target.value } : x
+                                )
+                              )
+                            }
+                            placeholder="وصف موجز لمحور السلسلة وحلقاتها..."
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+
+                {/* 3. Independent School Clubs (/clubs) */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                        <Users className="w-5 h-5 text-[#1E40AF]" />
+                        <span>ملفات الأندية المدرسية المستقلة (/clubs)</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-1">
+                        صفحة مخصصة لكل نادٍ مدرسي تعرض أهدافه، الأستاذ المشرف، التلاميذ الأعضاء، وجميع أعمال النادي.
+                      </p>
+                    </div>
+                    <a
+                      href="/clubs"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>معاينة صفحة الأندية</span>
+                    </a>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.clubs_enabled !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            clubs_enabled: f.clubs_enabled === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>تفعيل قسم الأندية المدرسية</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.clubs_show_in_nav !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            clubs_show_in_nav: f.clubs_show_in_nav === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>إظهار رابط الأندية بالقائمة العلوية</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.clubs_show_supervisor !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            clubs_show_supervisor: f.clubs_show_supervisor === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>إظهار اسم الأستاذ المشرف</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.clubs_show_members !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            clubs_show_members: f.clubs_show_members === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>إظهار قائمة الأعضاء</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.clubs_show_goals !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            clubs_show_goals: f.clubs_show_goals === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>إظهار أهداف النادي</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.clubs_show_works_count !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            clubs_show_works_count: f.clubs_show_works_count === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>عرض عداد الإنتاجات</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        عنوان قسم الأندية
+                      </label>
+                      <input
+                        type="text"
+                        value={form.clubs_title}
+                        onChange={(e) => setForm((f) => ({ ...f, clubs_title: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        مكان الظهور بالرئيسية
+                      </label>
+                      <select
+                        value={form.clubs_placement || 'home_bottom'}
+                        onChange={(e) => setForm((f) => ({ ...f, clubs_placement: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="home_top">أعلى الصفحة الرئيسية</option>
+                        <option value="home_bottom">أسفل الصفحة الرئيسية</option>
+                        <option value="both">أعلى وأسفل الصفحة الرئيسية</option>
+                        <option value="page_only">في صفحة الأندية المستقلة فقط</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        شكل العرض
+                      </label>
+                      <select
+                        value={form.clubs_style || 'cards'}
+                        onChange={(e) => setForm((f) => ({ ...f, clubs_style: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="cards">بطاقات أندية متكاملة</option>
+                        <option value="spotlight">عرض بارز (Spotlight)</option>
+                        <option value="compact">بطاقات مدمجة سريعة</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Clubs CRUD List */}
+                  <div className="space-y-3 pt-2 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs sm:text-sm font-bold text-slate-800">
+                        إدارة الأندية المدرسية ({clubsList.length})
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setClubsList(DEFAULT_SCHOOL_CLUBS)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>استعادة الافتراضية</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const id = `club-${Date.now()}`;
+                            setClubsList((prev) => [
+                              ...prev,
+                              {
+                                id,
+                                name: '',
+                                slug: id,
+                                tagline: '',
+                                goals: '',
+                                supervisor: '',
+                                members: [],
+                                category_ids: [],
+                                accent_color: '#1E40AF',
+                                emblem: 'users',
+                                cover_url: '',
+                                enabled: true,
+                              },
+                            ]);
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1E40AF] text-white text-xs font-medium hover:bg-[#1E3A8A] cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>إضافة نادٍ جديد</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      {clubsList.map((club, idx) => (
+                        <div
+                          key={club.id}
+                          className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={club.enabled !== false}
+                                onChange={() =>
+                                  setClubsList((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx ? { ...x, enabled: !(x.enabled !== false) } : x
+                                    )
+                                  )
+                                }
+                                className="w-4 h-4 accent-[#1E40AF]"
+                              />
+                              <span>نادٍ #{idx + 1}: {club.name || 'جديد'}</span>
+                            </label>
+                            <ConfirmDeleteDropdown
+                              message={`هل تريد حذف نادي «${club.name || idx + 1}»؟`}
+                              onConfirm={() =>
+                                setClubsList((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              renderTrigger={({ onClick }) => (
+                                <button
+                                  type="button"
+                                  onClick={onClick}
+                                  className="p-1.5 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                            <input
+                              type="text"
+                              value={club.name}
+                              onChange={(e) =>
+                                setClubsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, name: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="اسم النادي *"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            />
+                            <input
+                              type="text"
+                              value={club.supervisor}
+                              onChange={(e) =>
+                                setClubsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, supervisor: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="الأستاذ المشرف"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            />
+                            <select
+                              value={club.emblem || 'users'}
+                              onChange={(e) =>
+                                setClubsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, emblem: e.target.value } : x
+                                  )
+                                )
+                              }
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            >
+                              <option value="mic">أيقونة الإعلام / الميكروفون</option>
+                              <option value="cpu">أيقونة الروبوتيك / العلوم</option>
+                              <option value="leaf">أيقونة البيئة والطبيعة</option>
+                              <option value="palette">أيقونة الفنون والقراءة</option>
+                              <option value="sparkles">أيقونة التميز</option>
+                              <option value="users">أيقونة الأعضاء</option>
+                            </select>
+                            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-300 bg-white">
+                              <span className="text-xs text-slate-600">اللون:</span>
+                              <input
+                                type="color"
+                                value={/^#[0-9a-fA-F]{6}$/.test(club.accent_color || '') ? club.accent_color : '#1E40AF'}
+                                onChange={(e) =>
+                                  setClubsList((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx ? { ...x, accent_color: e.target.value } : x
+                                    )
+                                  )
+                                }
+                                className="w-7 h-7 rounded border border-slate-200 cursor-pointer"
+                              />
+                              <input
+                                type="text"
+                                dir="ltr"
+                                value={club.slug}
+                                onChange={(e) =>
+                                  setClubsList((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx ? { ...x, slug: e.target.value } : x
+                                    )
+                                  )
+                                }
+                                placeholder="slug"
+                                className="w-full px-2 py-1 rounded border border-slate-200 text-[11px] font-mono text-left"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <input
+                              type="text"
+                              value={club.tagline}
+                              onChange={(e) =>
+                                setClubsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, tagline: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="شعار أو تعريف مختصر للنادي"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                            />
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={club.cover_url}
+                              onChange={(e) =>
+                                setClubsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, cover_url: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="رابط صورة غلاف النادي (اختياري)"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                            />
+                          </div>
+
+                          <textarea
+                            rows={2}
+                            value={club.goals}
+                            onChange={(e) =>
+                              setClubsList((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx ? { ...x, goals: e.target.value } : x
+                                )
+                              )
+                            }
+                            placeholder="أهداف النادي ومجالات اشتغاله التربوية..."
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                          />
+
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                              أعضاء النادي (افصل بين كل اسم وآخر بفاصلة «،» أو «,»)
+                            </label>
+                            <input
+                              type="text"
+                              value={Array.isArray(club.members) ? club.members.join('، ') : ''}
+                              onChange={(e) => {
+                                const list = e.target.value
+                                  .split(/[,،\n]/g)
+                                  .map((m) => m.trim())
+                                  .filter(Boolean);
+                                setClubsList((prev) =>
+                                  prev.map((x, i) => (i === idx ? { ...x, members: list } : x))
+                                );
+                              }}
+                              placeholder="مثال: مريم الإدريسي، طارق العلمي، يوسف بنعلي"
+                              className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                            />
+                          </div>
+
+                          {categories.length > 0 && (
+                            <div className="space-y-1.5">
+                              <div className="text-[11px] font-medium text-slate-600">
+                                التصنيفات المرتبطة تلقائياً بإنتاجات النادي:
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {categories
+                                  .filter((c) => c.parent_id === null)
+                                  .map((cat) => {
+                                    const selected = club.category_ids.includes(cat.id);
+                                    return (
+                                      <label
+                                        key={cat.id}
+                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer ${
+                                          selected
+                                            ? 'bg-blue-50 border-[#1E40AF] text-[#1E40AF] font-semibold'
+                                            : 'bg-white border-slate-200 text-slate-600'
+                                        }`}
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          checked={selected}
+                                          onChange={() =>
+                                            setClubsList((prev) =>
+                                              prev.map((x, i) =>
+                                                i === idx
+                                                  ? {
+                                                      ...x,
+                                                      category_ids: selected
+                                                        ? x.category_ids.filter((id) => id !== cat.id)
+                                                        : [...x.category_ids, cat.id],
+                                                    }
+                                                  : x
+                                              )
+                                            )
+                                          }
+                                          className="w-3.5 h-3.5 accent-[#1E40AF]"
+                                        />
+                                        <span>{cat.name}</span>
+                                      </label>
+                                    );
+                                  })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+
+                {/* 4. Interactive Competitions & Voting */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                        <Trophy className="w-5 h-5 text-amber-600" />
+                        <span>المسابقات المدرسية والتصويت التفاعلي (/competitions)</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-1">
+                        إطلاق مسابقات مدرسية لاختيار أفضل الأعمال بمعدل صوت واحد آمن لكل متصفح، مع عد تنازلي وترتيب مباشر.
+                      </p>
+                    </div>
+                    <a
+                      href="/competitions"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>معاينة صفحة المسابقات</span>
+                    </a>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.competitions_enabled !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            competitions_enabled: f.competitions_enabled === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>تفعيل نظام المسابقات</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.competitions_allow_voting !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            competitions_allow_voting:
+                              f.competitions_allow_voting === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>السماح بالتصويت للزوار</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.competitions_show_results !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            competitions_show_results:
+                              f.competitions_show_results === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>إظهار نسب الأصوات المباشرة</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.competitions_show_countdown !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            competitions_show_countdown:
+                              f.competitions_show_countdown === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>إظهار مؤقت انتهاء التصويت</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        عنوان ركن المسابقات
+                      </label>
+                      <input
+                        type="text"
+                        value={form.competitions_title}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, competitions_title: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        موضع الظهور
+                      </label>
+                      <select
+                        value={form.competitions_placement || 'both'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, competitions_placement: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="both">الصفحة الرئيسية + صفحة المسابقات</option>
+                        <option value="home_top">أعلى الصفحة الرئيسية</option>
+                        <option value="home_bottom">أسفل الصفحة الرئيسية</option>
+                        <option value="competitions_page">في صفحة المسابقات فقط</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        شكل العرض
+                      </label>
+                      <select
+                        value={form.competitions_style || 'podium'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, competitions_style: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="podium">بطاقة منافسة بارزة مع ترتيب المتصدرين</option>
+                        <option value="cards">بطاقات مرشحين شبكية</option>
+                        <option value="compact">قائمة مدمجة</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Competitions CRUD List */}
+                  <div className="space-y-3 pt-2 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs sm:text-sm font-bold text-slate-800">
+                        المسابقات النشطة والقادمة ({competitionsList.length})
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setCompetitionsList(DEFAULT_COMPETITIONS)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>استعادة الافتراضية</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCompetitionsList((prev) => [
+                              ...prev,
+                              {
+                                id: `comp-${Date.now()}`,
+                                title: '',
+                                description: '',
+                                badge_label: 'تصويت مفتوح',
+                                end_date_iso: new Date(Date.now() + 14 * 86400000)
+                                  .toISOString()
+                                  .slice(0, 16),
+                                status: 'active',
+                                work_ids: [],
+                                enabled: true,
+                              },
+                            ])
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1E40AF] text-white text-xs font-medium hover:bg-[#1E3A8A] cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>إضافة مسابقة جديدة</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      {competitionsList.map((comp, idx) => (
+                        <div
+                          key={comp.id}
+                          className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={comp.enabled !== false}
+                                onChange={() =>
+                                  setCompetitionsList((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx ? { ...x, enabled: !(x.enabled !== false) } : x
+                                    )
+                                  )
+                                }
+                                className="w-4 h-4 accent-[#1E40AF]"
+                              />
+                              <span>مسابقة #{idx + 1}</span>
+                            </label>
+                            <ConfirmDeleteDropdown
+                              message={`هل تريد حذف المسابقة «${comp.title || idx + 1}»؟`}
+                              onConfirm={() =>
+                                setCompetitionsList((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              renderTrigger={({ onClick }) => (
+                                <button
+                                  type="button"
+                                  onClick={onClick}
+                                  className="p-1.5 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                            <input
+                              type="text"
+                              value={comp.title}
+                              onChange={(e) =>
+                                setCompetitionsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, title: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="عنوان المسابقة *"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            />
+                            <input
+                              type="text"
+                              value={comp.badge_label}
+                              onChange={(e) =>
+                                setCompetitionsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, badge_label: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="نص الشارة (مثال: تصويت مفتوح)"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            />
+                            <input
+                              type="datetime-local"
+                              dir="ltr"
+                              value={comp.end_date_iso.slice(0, 16)}
+                              onChange={(e) =>
+                                setCompetitionsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, end_date_iso: e.target.value } : x
+                                  )
+                                )
+                              }
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                            />
+                            <select
+                              value={comp.status}
+                              onChange={(e) =>
+                                setCompetitionsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx
+                                      ? {
+                                          ...x,
+                                          status: e.target.value as 'active' | 'upcoming' | 'ended',
+                                        }
+                                      : x
+                                  )
+                                )
+                              }
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            >
+                              <option value="active">جارية (التصويت مفتوح)</option>
+                              <option value="upcoming">قادمة قريباً</option>
+                              <option value="ended">منتهية (عرض النتائج)</option>
+                            </select>
+                          </div>
+
+                          <input
+                            type="text"
+                            value={comp.description}
+                            onChange={(e) =>
+                              setCompetitionsList((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx ? { ...x, description: e.target.value } : x
+                                )
+                              )
+                            }
+                            placeholder="وصف المسابقة وشروط الترشح..."
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                          />
+
+                          <div className="space-y-1.5">
+                            <div className="text-[11px] font-medium text-slate-600">
+                              اختر الإنتاجات المرشحة في هذه المسابقة ({comp.work_ids.length} مختار):
+                            </div>
+                            {nomineeWorks.length === 0 ? (
+                              <div className="text-[11px] text-slate-400">
+                                لا توجد أعمال منشورة متاحة حالياً للاختيار.
+                              </div>
+                            ) : (
+                              <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-2 rounded-lg border border-slate-200 bg-white">
+                                {nomineeWorks.map((w) => {
+                                  const checked = comp.work_ids.includes(w.id);
+                                  return (
+                                    <label
+                                      key={w.id}
+                                      className={`flex items-center gap-2 px-2 py-1.5 rounded text-[11px] cursor-pointer ${
+                                        checked
+                                          ? 'bg-amber-50 text-amber-900 font-semibold'
+                                          : 'hover:bg-slate-50 text-slate-700'
+                                      }`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() =>
+                                          setCompetitionsList((prev) =>
+                                            prev.map((x, i) =>
+                                              i === idx
+                                                ? {
+                                                    ...x,
+                                                    work_ids: checked
+                                                      ? x.work_ids.filter((id) => id !== w.id)
+                                                      : [...x.work_ids, w.id],
+                                                  }
+                                                : x
+                                            )
+                                          )
+                                        }
+                                        className="w-3.5 h-3.5 accent-amber-600 shrink-0"
+                                      />
+                                      <span className="truncate">
+                                        {w.title} {w.student_name ? `— ${w.student_name}` : ''}
+                                      </span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+
+                {/* 5. Scheduled Publishing, Audit Log & Administrative Term Reports */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                      <FileSpreadsheet className="w-5 h-5 text-emerald-700" />
+                      <span>جدولة النشر، سجل العمليات، وإعدادات التقرير الفصلي</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      تخصيص صلاحيات وسجل الرقابة وتنسيق التقرير الإداري الفصلي (Excel / PDF) الموجه لمجالس المؤسسة.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.scheduled_publishing_enabled !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            scheduled_publishing_enabled:
+                              f.scheduled_publishing_enabled === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>تفعيل جدولة النشر التلقائي المستقبلي</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.audit_log_enabled !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            audit_log_enabled: f.audit_log_enabled === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>تسجيل حركات الإضافة والتعديل في سجل العمليات</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.dashboard_show_audit_log !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            dashboard_show_audit_log:
+                              f.dashboard_show_audit_log === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>عرض سجل العمليات في الرئيسية الإدارية</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        عدد السجلات المعروضة في لوحة التحكم
+                      </label>
+                      <select
+                        value={form.audit_log_limit || '25'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, audit_log_limit: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="10">آخر 10 عمليات</option>
+                        <option value="25">آخر 25 عملية</option>
+                        <option value="50">آخر 50 عملية</option>
+                        <option value="100">آخر 100 عملية</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        عنوان/دورة التقرير الفصلي
+                      </label>
+                      <input
+                        type="text"
+                        value={form.report_term_label}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, report_term_label: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        توقيع إدارة المؤسسة في التقرير
+                      </label>
+                      <input
+                        type="text"
+                        value={form.report_director_name}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, report_director_name: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.report_include_stats !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            report_include_stats: f.report_include_stats === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-emerald-700"
+                      />
+                      <span>تضمين جداول المستويات والأندية بالتقرير</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.report_include_students !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            report_include_students:
+                              f.report_include_students === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-emerald-700"
+                      />
+                      <span>تضمين قائمة أنشط التلاميذ المبدعين</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.report_include_works !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            report_include_works: f.report_include_works === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-emerald-700"
+                      />
+                      <span>تضمين جرد الإنتاجات والتشجيعات</span>
+                    </label>
                   </div>
                 </section>
               </div>

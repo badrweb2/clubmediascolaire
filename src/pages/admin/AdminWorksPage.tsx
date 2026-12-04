@@ -3,7 +3,10 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  CalendarClock,
+  Check,
   CheckCircle2,
+  Clock,
   Download,
   Edit3,
   Eye,
@@ -23,6 +26,7 @@ import { AdminLayout } from './AdminLayout.tsx';
 import { MediaPlayer } from '../../components/MediaPlayer.tsx';
 import { ConfirmDeleteDropdown } from '../../components/ConfirmDeleteDropdown.tsx';
 import { ConfirmActionDropdown } from '../../components/ConfirmActionDropdown.tsx';
+import { parseSeriesItemsJson } from '../../lib/settingsDefaults.ts';
 import {
   downloadLiveWorksExcel,
   parseWorksSpreadsheetFile,
@@ -73,7 +77,20 @@ function AdminRowThumb({ title, thumbnailUrl }: { title: string; thumbnailUrl: s
 }
 
 export function AdminWorksPage() {
-  const { apiFetch, navigate, refreshPublicBootstrap, searchParams, hasPermission } = useApp();
+  const {
+    apiFetch,
+    navigate,
+    refreshPublicBootstrap,
+    searchParams,
+    hasPermission,
+    isAssistantTeacherOnly,
+    settings,
+  } = useApp();
+  const canManageWorks = hasPermission('manage_works');
+  const seriesTitleMap = useMemo(
+    () => new Map(parseSeriesItemsJson(settings.series_items_json).map((s) => [s.id, s.title])),
+    [settings.series_items_json]
+  );
   const [items, setItems] = useState<WorkItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
@@ -299,6 +316,28 @@ export function AdminWorksPage() {
     }
   };
 
+  const handleApproveWork = async (item: WorkItem) => {
+    setBusyId(item.id);
+    try {
+      const res = await apiFetch<{ item: WorkItem }>(`/api/admin/works/${item.id}/approve`, {
+        method: 'POST',
+      });
+      setItems((prev) => prev.map((w) => (w.id === item.id ? res.item : w)));
+      await refreshPublicBootstrap();
+      setOrderFeedback({
+        type: 'success',
+        text: `تم اعتماد ونشر «${item.title}» في المنصة بنجاح.`,
+      });
+    } catch (err) {
+      setOrderFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر اعتماد الإنتاج.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleDeleteWork = async (id: number) => {
     setBusyId(id);
     try {
@@ -507,61 +546,65 @@ export function AdminWorksPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={exportingExcel}
-              onClick={() => handleDownloadLiveExcel(false)}
-              title="تحميل قالب Excel يحتوي على قوائم التصنيفات والمستويات من المنصة المنشورة حالياً"
-              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-emerald-300 bg-emerald-50 text-xs font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>{exportingExcel ? 'جاري التجهيز...' : 'قالب Excel الحي'}</span>
-            </button>
+            {canManageWorks && (
+              <>
+                <button
+                  type="button"
+                  disabled={exportingExcel}
+                  onClick={() => handleDownloadLiveExcel(false)}
+                  title="تحميل قالب Excel يحتوي على قوائم التصنيفات والمستويات من المنصة المنشورة حالياً"
+                  className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-emerald-300 bg-emerald-50 text-xs font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>{exportingExcel ? 'جاري التجهيز...' : 'قالب Excel الحي'}</span>
+                </button>
 
-            <button
-              type="button"
-              disabled={exportingExcel}
-              onClick={() => handleDownloadLiveExcel(true)}
-              title="تصدير جميع الإنتاجات المنشورة الحالية إلى ملف Excel قابل للتعديل وإعادة الرفع"
-              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
-            >
-              <Download className="w-4 h-4 text-[#1E40AF]" />
-              <span>تصدير Excel</span>
-            </button>
+                <button
+                  type="button"
+                  disabled={exportingExcel}
+                  onClick={() => handleDownloadLiveExcel(true)}
+                  title="تصدير جميع الإنتاجات المنشورة الحالية إلى ملف Excel قابل للتعديل وإعادة الرفع"
+                  className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                >
+                  <Download className="w-4 h-4 text-[#1E40AF]" />
+                  <span>تصدير Excel</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setBulkErrors([]);
-                setShowBulkModal(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-[#1E40AF]/30 bg-blue-50 text-xs font-medium text-[#1E40AF] hover:bg-blue-100 cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              <span>استيراد جماعي (40+ مشروع)</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBulkErrors([]);
+                    setShowBulkModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-[#1E40AF]/30 bg-blue-50 text-xs font-medium text-[#1E40AF] hover:bg-blue-100 cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>استيراد جماعي (40+ مشروع)</span>
+                </button>
 
-            {items.length > 1 && (
-              <ConfirmActionDropdown
-                variant="warning"
-                title="تأكيد الترقيم التسلسلي"
-                message="سيتم إعادة ترقيم المواضيع الظاهرة بالتسلسل من 1 إلى آخر موضوع. هل تريد المتابعة؟"
-                confirmLabel="تأكيد الترقيم"
-                busy={savingOrder}
-                onConfirm={handleNormalizeSequential}
-                renderTrigger={({ onClick }) => (
-                  <button
-                    type="button"
-                    disabled={savingOrder}
-                    onClick={onClick}
-                    title="توزيع الأرقام الترتيبية بالتسلسل من 1 إلى آخر موضوع"
-                    className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
-                  >
-                    <ListOrdered className="w-4 h-4 text-[#1E40AF]" />
-                    <span>ترقيم تسلسلي</span>
-                  </button>
+                {items.length > 1 && (
+                  <ConfirmActionDropdown
+                    variant="warning"
+                    title="تأكيد الترقيم التسلسلي"
+                    message="سيتم إعادة ترقيم المواضيع الظاهرة بالتسلسل من 1 إلى آخر موضوع. هل تريد المتابعة؟"
+                    confirmLabel="تأكيد الترقيم"
+                    busy={savingOrder}
+                    onConfirm={handleNormalizeSequential}
+                    renderTrigger={({ onClick }) => (
+                      <button
+                        type="button"
+                        disabled={savingOrder}
+                        onClick={onClick}
+                        title="توزيع الأرقام الترتيبية بالتسلسل من 1 إلى آخر موضوع"
+                        className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                      >
+                        <ListOrdered className="w-4 h-4 text-[#1E40AF]" />
+                        <span>ترقيم تسلسلي</span>
+                      </button>
+                    )}
+                  />
                 )}
-              />
+              </>
             )}
 
             <button
@@ -576,7 +619,7 @@ export function AdminWorksPage() {
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E40AF] text-white text-sm font-medium hover:bg-[#1E3A8A] cursor-pointer"
             >
               <PlusCircle className="w-4 h-4" />
-              <span>إضافة محتوى جديد</span>
+              <span>{isAssistantTeacherOnly ? 'رفع إنتاج للمراجعة' : 'إضافة محتوى جديد'}</span>
             </button>
           </div>
         </div>
@@ -717,6 +760,8 @@ export function AdminWorksPage() {
             >
               <option value="">كل الحالات</option>
               <option value="published">منشور</option>
+              <option value="pending_review">بانتظار المراجعة</option>
+              <option value="scheduled">مجدول للنشر</option>
               <option value="draft">مسودة</option>
             </select>
           </div>
@@ -870,6 +915,11 @@ export function AdminWorksPage() {
                                 {item.student_name}
                               </div>
                             )}
+                            {item.series_id && (
+                              <div className="text-[11px] text-[#1E40AF] truncate max-w-[240px]">
+                                سلسلة: {seriesTitleMap.get(item.series_id) || item.series_id} (#{item.series_order || 1})
+                              </div>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -883,13 +933,36 @@ export function AdminWorksPage() {
                         {formatArabicDate(item.publish_date)}
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <span
-                          className={`text-xs font-medium ${
-                            item.status === 'published' ? 'text-emerald-700' : 'text-amber-700'
-                          }`}
-                        >
-                          {item.status === 'published' ? 'منشور' : 'مسودة'}
-                        </span>
+                        <div className="space-y-0.5">
+                          <span
+                            className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                              item.status === 'published'
+                                ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                                : item.status === 'pending_review'
+                                  ? 'text-amber-800 bg-amber-50 border-amber-200'
+                                  : item.status === 'scheduled'
+                                    ? 'text-blue-700 bg-blue-50 border-blue-200'
+                                    : 'text-slate-600 bg-slate-100 border-slate-200'
+                            }`}
+                          >
+                            {item.status === 'pending_review' && <Clock className="w-3 h-3" />}
+                            {item.status === 'scheduled' && <CalendarClock className="w-3 h-3" />}
+                            <span>
+                              {item.status === 'published'
+                                ? 'منشور'
+                                : item.status === 'pending_review'
+                                  ? 'بانتظار المراجعة'
+                                  : item.status === 'scheduled'
+                                    ? 'مجدول للنشر'
+                                    : 'مسودة'}
+                            </span>
+                          </span>
+                          {item.status === 'scheduled' && item.publish_at && (
+                            <div className="text-[10px] font-mono text-slate-500" dir="ltr">
+                              {item.publish_at.replace('T', ' ').slice(0, 16)} UTC
+                            </div>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3.5 px-4 font-mono tabular-nums text-slate-600">
                         {item.views_count}
@@ -918,34 +991,48 @@ export function AdminWorksPage() {
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
-                          <ConfirmActionDropdown
-                            variant={item.status === 'published' ? 'warning' : 'primary'}
-                            title={item.status === 'published' ? 'تأكيد إلغاء النشر' : 'تأكيد النشر'}
-                            message={
-                              item.status === 'published'
-                                ? `هل تريد تحويل «${item.title}» إلى مسودة وإخفاءه مؤقتاً عن الزوار؟`
-                                : `هل تريد نشر «${item.title}» وإظهاره للزوار في المنصة؟`
-                            }
-                            confirmLabel={item.status === 'published' ? 'تحويل لمسودة' : 'نشر الآن'}
-                            busy={busyId === item.id}
-                            onConfirm={() => togglePublish(item)}
-                            renderTrigger={({ onClick }) => (
-                              <button
-                                type="button"
-                                disabled={busyId === item.id}
-                                onClick={onClick}
-                                title={item.status === 'published' ? 'إلغاء النشر' : 'نشر'}
-                                className="p-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
-                              >
-                                {item.status === 'published' ? (
-                                  <EyeOff className="w-4 h-4" />
-                                ) : (
-                                  <Eye className="w-4 h-4 text-emerald-700" />
-                                )}
-                              </button>
-                            )}
-                          />
-                          {hasPermission('delete_works') && (
+                          {canManageWorks && item.status === 'pending_review' && (
+                            <button
+                              type="button"
+                              disabled={busyId === item.id}
+                              onClick={() => handleApproveWork(item)}
+                              title="اعتماد ونشر هذا العمل الآن"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>اعتماد ونشر</span>
+                            </button>
+                          )}
+                          {canManageWorks && (
+                            <ConfirmActionDropdown
+                              variant={item.status === 'published' ? 'warning' : 'primary'}
+                              title={item.status === 'published' ? 'تأكيد إلغاء النشر' : 'تأكيد النشر'}
+                              message={
+                                item.status === 'published'
+                                  ? `هل تريد تحويل «${item.title}» إلى مسودة وإخفاءه مؤقتاً عن الزوار؟`
+                                  : `هل تريد نشر «${item.title}» وإظهاره للزوار في المنصة؟`
+                              }
+                              confirmLabel={item.status === 'published' ? 'تحويل لمسودة' : 'نشر الآن'}
+                              busy={busyId === item.id}
+                              onConfirm={() => togglePublish(item)}
+                              renderTrigger={({ onClick }) => (
+                                <button
+                                  type="button"
+                                  disabled={busyId === item.id}
+                                  onClick={onClick}
+                                  title={item.status === 'published' ? 'إلغاء النشر' : 'نشر'}
+                                  className="p-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                >
+                                  {item.status === 'published' ? (
+                                    <EyeOff className="w-4 h-4" />
+                                  ) : (
+                                    <Eye className="w-4 h-4 text-emerald-700" />
+                                  )}
+                                </button>
+                              )}
+                            />
+                          )}
+                          {canManageWorks && hasPermission('delete_works') && (
                             <ConfirmDeleteDropdown
                               title="تأكيد المسح"
                               message={`هل تريد حذف «${item.title}» نهائياً من قاعدة البيانات؟`}

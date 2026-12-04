@@ -64,6 +64,7 @@ export function RadioStationPage() {
   const {
     currentTrack,
     nextTrack,
+    approvedTickerExtras,
     mode,
     hasLiveStream,
     liveActive,
@@ -94,6 +95,7 @@ export function RadioStationPage() {
   const [onAirImgError, setOnAirImgError] = useState(false);
   const [scheduleCollapsed, setScheduleCollapsed] = useState(true);
   const [floatingRequestOpen, setFloatingRequestOpen] = useState(false);
+  const [tickerIdx, setTickerIdx] = useState(0);
   const shareBoxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -120,7 +122,32 @@ export function RadioStationPage() {
   const stationName = settings.radio_station_name || 'إذاعة براعم الجنوب';
   const stationSubtitle =
     settings.radio_station_subtitle || 'الإذاعة التربوية المستمرة — مدرسة الحسن الداخل';
-  const tickerText = (settings.radio_ticker_text || '').trim();
+  const baseTickerText = (settings.radio_ticker_text || '').trim();
+  const tickerRotationPool = useMemo(
+    () => [
+      ...(baseTickerText ? [{ text: baseTickerText, badge: '' }] : []),
+      ...approvedTickerExtras.map((ex) => ({
+        text: ex.text,
+        badge: ex.source === 'request' ? 'إهداء معتمد' : 'تشجيع معتمد',
+      })),
+    ],
+    [baseTickerText, approvedTickerExtras]
+  );
+
+  useEffect(() => {
+    if (tickerRotationPool.length <= 1) {
+      setTickerIdx(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setTickerIdx((prev) => (prev + 1) % tickerRotationPool.length);
+    }, 9000);
+    return () => window.clearInterval(timer);
+  }, [tickerRotationPool.length]);
+
+  const activeTickerItem =
+    tickerRotationPool[tickerIdx % Math.max(1, tickerRotationPool.length)] || null;
+  const tickerText = activeTickerItem?.text || '';
   const badgeVisible = isSettingEnabled(settings.radio_badge_visible);
   const badgeText = (settings.radio_badge_text || '98.4 FM • ON AIR').trim();
   const showStudentName = isSettingEnabled(settings.privacy_show_student_name);
@@ -605,9 +632,16 @@ export function RadioStationPage() {
           )}
         </div>
 
-        {tickerText && (
+        {(tickerText || (mode === 'archive' && nextTrack)) && (
           <footer className={`rounded-2xl px-5 py-3 text-xs sm:text-sm ${theme.tickerBg} flex flex-wrap items-center justify-between gap-4`}>
-            <span>{tickerText}</span>
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              {activeTickerItem?.badge && (
+                <span className="px-2 py-0.5 rounded-md bg-white/20 text-[11px] font-bold shrink-0">
+                  {activeTickerItem.badge}
+                </span>
+              )}
+              <span className="truncate">{tickerText}</span>
+            </div>
             {mode === 'archive' && nextTrack && (
               <span className="opacity-80 shrink-0">
                 الفقرة القادمة: {nextTrack.title}
