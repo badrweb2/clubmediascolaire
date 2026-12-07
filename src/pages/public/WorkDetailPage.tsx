@@ -13,21 +13,35 @@ import { useApp } from '../../context/AppContext.tsx';
 import { MediaPlayer } from '../../components/MediaPlayer.tsx';
 import { WorkCard } from '../../components/WorkCard.tsx';
 import { WorkCommentsSection } from '../../components/WorkCommentsSection.tsx';
-import { CONTENT_TYPE_LABELS, formatArabicDate } from '../../lib/mediaUtils.ts';
+import {
+  CONTENT_TYPE_LABELS,
+  formatArabicDate,
+  getWorkDetailPath,
+  parseWorkDetailRoute,
+} from '../../lib/mediaUtils.ts';
 import { getCornerTargetForCategory } from '../../lib/categoryMapping.ts';
-import { hasLikedWork, markWorkLiked } from '../../lib/likesClient.ts';
+import { hasLikedWork, markWorkLiked, unmarkWorkLiked } from '../../lib/likesClient.ts';
 import { isSettingEnabled } from '../../lib/settingsDefaults.ts';
 import { resolveBackgroundStyle, resolveCardRadiusClass } from '../../lib/themePresets.ts';
 import type {
   CommentsPlacement,
   CommentsStyle,
+  ContentType,
   SchoolClubItem,
   WorkCommentItem,
   WorkItem,
   WorkSeriesItem,
 } from '../../types.ts';
 
-export function WorkDetailPage({ workId }: { workId: number }) {
+export function WorkDetailPage({
+  workId,
+  workType,
+  workSlugPath,
+}: {
+  workId?: number;
+  workType?: ContentType;
+  workSlugPath?: string;
+}) {
   const { navigate, lastPublicRoute, settings, categories } = useApp();
   const [item, setItem] = useState<WorkItem | null>(null);
   const [related, setRelated] = useState<WorkItem[]>([]);
@@ -38,20 +52,31 @@ export function WorkDetailPage({ workId }: { workId: number }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
-  const [liked, setLiked] = useState(() => hasLikedWork(workId));
+  const [liked, setLiked] = useState(() => (workId ? hasLikedWork(workId) : false));
   const [liking, setLiking] = useState(false);
   const countedWorkIdRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setLiked(hasLikedWork(workId));
-  }, [workId]);
+    if (item?.id) {
+      setLiked(hasLikedWork(item.id));
+    } else if (workId) {
+      setLiked(hasLikedWork(workId));
+    } else {
+      setLiked(false);
+    }
+  }, [item?.id, workId]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError('');
 
-    fetch(`/api/public/works/${workId}`)
+    const params = new URLSearchParams();
+    if (workId) params.set('id', String(workId));
+    if (workType) params.set('type', workType);
+    if (workSlugPath) params.set('path', workSlugPath);
+
+    fetch(`/api/public/works/resolve?${params.toString()}`, { cache: 'no-store' })
       .then(async (res) => {
         if (!res.ok) {
           const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -69,15 +94,16 @@ export function WorkDetailPage({ workId }: { workId: number }) {
       .then((data) => {
         if (!active) return;
         setItem(data.item);
+        setLiked(hasLikedWork(data.item.id));
         setRelated(data.related || []);
         setComments(Array.isArray(data.comments) ? data.comments : []);
         setSeriesInfo(data.seriesInfo || null);
         setSeriesWorks(Array.isArray(data.seriesWorks) ? data.seriesWorks : []);
         setMatchingClubs(Array.isArray(data.matchingClubs) ? data.matchingClubs : []);
 
-        if (countedWorkIdRef.current !== workId) {
-          countedWorkIdRef.current = workId;
-          fetch(`/api/public/works/${workId}/view`, { method: 'POST' })
+        if (countedWorkIdRef.current !== data.item.id) {
+          countedWorkIdRef.current = data.item.id;
+          fetch(`/api/public/works/${data.item.id}/view`, { method: 'POST' })
             .then((r) => (r.ok ? r.json() : null))
             .then((vData: { ok?: boolean; views_count?: number } | null) => {
               if (active && vData && typeof vData.views_count === 'number') {
@@ -100,10 +126,13 @@ export function WorkDetailPage({ workId }: { workId: number }) {
     return () => {
       active = false;
     };
-  }, [workId]);
+  }, [workId, workType, workSlugPath]);
 
   const backTarget = useMemo(() => {
-    if (lastPublicRoute && !lastPublicRoute.startsWith('/work/')) {
+    if (lastPublicRoute && !parseWorkDetailRoute(lastPublicRoute).isWorkRoute) {
+      if (lastPublicRoute === '/' || lastPublicRoute.startsWith('/?')) {
+        return { path: lastPublicRoute, label: 'العودة إلى الرئيسية' };
+      }
       if (lastPublicRoute.startsWith('/audio')) {
         return { path: lastPublicRoute, label: 'العودة إلى الإذاعة المدرسية' };
       }
@@ -125,8 +154,23 @@ export function WorkDetailPage({ workId }: { workId: number }) {
       if (lastPublicRoute.startsWith('/presentations')) {
         return { path: lastPublicRoute, label: 'العودة إلى العروض والبحوث' };
       }
-      if (lastPublicRoute.startsWith('/competitions')) {
+      if (lastPublicRoute.startsWith('/competition')) {
         return { path: lastPublicRoute, label: 'العودة إلى المسابقات والتحديات' };
+      }
+      if (lastPublicRoute.startsWith('/series')) {
+        return { path: lastPublicRoute, label: 'العودة إلى السلاسل التعليمية' };
+      }
+      if (lastPublicRoute.startsWith('/clubs')) {
+        return { path: lastPublicRoute, label: 'العودة إلى الأندية المدرسية' };
+      }
+      if (lastPublicRoute.startsWith('/student')) {
+        return { path: lastPublicRoute, label: 'العودة إلى ملف التلميذ المبدع' };
+      }
+      if (lastPublicRoute.startsWith('/events')) {
+        return { path: lastPublicRoute, label: 'العودة إلى تقويم الأنشطة' };
+      }
+      if (lastPublicRoute.startsWith('/about')) {
+        return { path: lastPublicRoute, label: 'العودة إلى صفحة المدرسة' };
       }
       if (lastPublicRoute.startsWith('/designs')) {
         return { path: lastPublicRoute, label: 'العودة إلى تصاميم وإبداعات' };
@@ -137,12 +181,7 @@ export function WorkDetailPage({ workId }: { workId: number }) {
       if (lastPublicRoute.startsWith('/works')) {
         return { path: lastPublicRoute, label: 'العودة إلى الإنتاجات' };
       }
-      if (lastPublicRoute === '/') {
-        if (item) {
-          return getCornerTargetForCategory(item.category_id, categories, item.category_name);
-        }
-        return { path: '/', label: 'العودة إلى الرئيسية' };
-      }
+      return { path: lastPublicRoute, label: 'العودة إلى الصفحة السابقة' };
     }
     if (item) {
       return getCornerTargetForCategory(item.category_id, categories, item.category_name);
@@ -160,20 +199,41 @@ export function WorkDetailPage({ workId }: { workId: number }) {
     }
   };
 
-  const handleCheer = async () => {
-    if (!item || liked || liking) return;
+  const handleToggleCheer = async () => {
+    if (!item || liking) return;
+    const wasLiked = liked;
+    const prevCount = item.likes_count || 0;
+    const nextLiked = !wasLiked;
+    const optimisticCount = nextLiked ? prevCount + 1 : Math.max(0, prevCount - 1);
+
     setLiking(true);
-    setLiked(true);
-    markWorkLiked(item.id);
-    setItem((prev) => (prev ? { ...prev, likes_count: (prev.likes_count || 0) + 1 } : prev));
+    setLiked(nextLiked);
+    if (nextLiked) {
+      markWorkLiked(item.id);
+    } else {
+      unmarkWorkLiked(item.id);
+    }
+    setItem((prev) => (prev ? { ...prev, likes_count: optimisticCount } : prev));
+
     try {
-      const resp = await fetch(`/api/public/works/${item.id}/like`, { method: 'POST' });
+      const endpoint = nextLiked
+        ? `/api/public/works/${item.id}/like`
+        : `/api/public/works/${item.id}/unlike`;
+      const resp = await fetch(endpoint, { method: 'POST' });
       const data = (await resp.json().catch(() => ({}))) as { likes_count?: number };
       if (resp.ok && typeof data.likes_count === 'number') {
         setItem((prev) => (prev ? { ...prev, likes_count: data.likes_count as number } : prev));
+      } else if (!resp.ok) {
+        setLiked(wasLiked);
+        if (wasLiked) markWorkLiked(item.id);
+        else unmarkWorkLiked(item.id);
+        setItem((prev) => (prev ? { ...prev, likes_count: prevCount } : prev));
       }
     } catch {
-      // optimistic local state preserved
+      setLiked(wasLiked);
+      if (wasLiked) markWorkLiked(item.id);
+      else unmarkWorkLiked(item.id);
+      setItem((prev) => (prev ? { ...prev, likes_count: prevCount } : prev));
     } finally {
       setLiking(false);
     }
@@ -181,7 +241,7 @@ export function WorkDetailPage({ workId }: { workId: number }) {
 
   if (loading) {
     return (
-      <div className="max-w-[1040px] mx-auto px-4 sm:px-6 py-12 space-y-6">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-6">
         <div className="h-8 w-40 bg-slate-200 rounded animate-pulse" />
         <div className="h-[420px] bg-white border border-slate-200 rounded-2xl animate-pulse" />
       </div>
@@ -190,7 +250,7 @@ export function WorkDetailPage({ workId }: { workId: number }) {
 
   if (error || !item) {
     return (
-      <div className="max-w-[720px] mx-auto px-4 sm:px-6 py-16 text-center space-y-4">
+      <div className="max-w-[760px] mx-auto px-4 sm:px-6 py-16 text-center space-y-4">
         <div className="bg-white border border-slate-200 rounded-2xl p-10 space-y-4">
           <h1 className="font-display text-xl font-bold text-slate-900">
             {error || 'الإنتاج غير موجود'}
@@ -200,7 +260,7 @@ export function WorkDetailPage({ workId }: { workId: number }) {
           </p>
           <button
             type="button"
-            onClick={() => navigate(backTarget.path)}
+            onClick={() => navigate(backTarget.path, { restoreScroll: true })}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1E40AF] text-white text-sm font-medium hover:bg-[#1E3A8A] cursor-pointer"
           >
             <ArrowRight className="w-4 h-4" />
@@ -238,12 +298,12 @@ export function WorkDetailPage({ workId }: { workId: number }) {
   const radiusClass = resolveCardRadiusClass(settings.card_radius);
 
   return (
-    <div className="max-w-[1080px] mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-12">
+    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-12">
       {/* Top Distraction-Free Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <button
           type="button"
-          onClick={() => navigate(backTarget.path)}
+          onClick={() => navigate(backTarget.path, { restoreScroll: true })}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
         >
           <ArrowRight className="w-4 h-4" />
@@ -253,13 +313,14 @@ export function WorkDetailPage({ workId }: { workId: number }) {
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={handleCheer}
-            disabled={liked || liking}
-            aria-label="تشجيع صاحب الإنتاج"
-            title={liked ? 'تم التشجيع' : 'تشجيع صاحب الإنتاج'}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-sm font-semibold transition-all cursor-pointer disabled:cursor-default ${
+            onClick={handleToggleCheer}
+            disabled={liking}
+            aria-pressed={liked}
+            aria-label={liked ? 'إلغاء التشجيع' : 'تشجيع صاحب الإنتاج'}
+            title={liked ? 'انقر مرة أخرى لإلغاء التشجيع' : 'تشجيع صاحب الإنتاج'}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-sm font-semibold transition-all cursor-pointer ${
               liked
-                ? 'bg-rose-50 border-rose-200 text-rose-700'
+                ? 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
                 : 'bg-white border-slate-200 text-slate-700 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700'
             }`}
           >
@@ -387,7 +448,7 @@ export function WorkDetailPage({ workId }: { workId: number }) {
                   <button
                     type="button"
                     disabled={!prevEp}
-                    onClick={() => prevEp && navigate(`/work/${prevEp.id}`)}
+                    onClick={() => prevEp && navigate(getWorkDetailPath(prevEp))}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer disabled:cursor-default"
                   >
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -396,7 +457,7 @@ export function WorkDetailPage({ workId }: { workId: number }) {
                   <button
                     type="button"
                     disabled={!nextEp}
-                    onClick={() => nextEp && navigate(`/work/${nextEp.id}`)}
+                    onClick={() => nextEp && navigate(getWorkDetailPath(nextEp))}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1E40AF] text-white text-xs font-bold hover:bg-[#1E3A8A] disabled:opacity-40 cursor-pointer disabled:cursor-default"
                   >
                     <span>الحلقة التالية</span>
@@ -420,7 +481,7 @@ export function WorkDetailPage({ workId }: { workId: number }) {
                       <button
                         key={ep.id}
                         type="button"
-                        onClick={() => !isCurrent && navigate(`/work/${ep.id}`)}
+                        onClick={() => !isCurrent && navigate(getWorkDetailPath(ep))}
                         className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                           isCurrent
                             ? 'bg-[#1E40AF] text-white font-bold'

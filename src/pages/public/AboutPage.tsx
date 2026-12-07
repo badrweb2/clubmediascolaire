@@ -21,7 +21,7 @@ export function AboutPage() {
   const faqItems = parseFaqJson(settings.about_faq_json);
 
   return (
-    <div className="max-w-[1080px] mx-auto px-4 sm:px-6 py-10 sm:py-14 space-y-10">
+    <div className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 space-y-10">
       {/* Top Bar */}
       <div className="flex items-center justify-between gap-4">
         <button

@@ -76,6 +76,7 @@ export function initDatabase(): void {
       views_count INTEGER NOT NULL DEFAULT 0,
       likes_count INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL DEFAULT 0,
+      url_slug TEXT NOT NULL DEFAULT '',
       is_sample INTEGER NOT NULL DEFAULT 0,
       created_by TEXT NOT NULL DEFAULT '',
       approved_by TEXT NOT NULL DEFAULT '',
@@ -210,6 +211,9 @@ function ensureWorkSortOrderColumn(): void {
   }
   if (!cols.some((c) => c.name === 'approved_by')) {
     db.exec(`ALTER TABLE work_items ADD COLUMN approved_by TEXT NOT NULL DEFAULT '';`);
+  }
+  if (!cols.some((c) => c.name === 'url_slug')) {
+    db.exec(`ALTER TABLE work_items ADD COLUMN url_slug TEXT NOT NULL DEFAULT '';`);
   }
   const flag = db
     .prepare(`SELECT value FROM platform_settings WHERE key = '_internal_work_sort_order_migrated'`)
@@ -837,6 +841,7 @@ export function mapWorkRow(row: Record<string, unknown>): WorkItem {
     likes_count: Number(row.likes_count || 0),
     comments_count: row.comments_count !== undefined ? Number(row.comments_count || 0) : undefined,
     sort_order: Number(row.sort_order || 0),
+    url_slug: String(row.url_slug || ''),
     is_sample: Boolean(row.is_sample),
     created_by: String(row.created_by || ''),
     approved_by: String(row.approved_by || ''),

@@ -4,10 +4,11 @@ import type { ContentType, WorkItem } from '../types.ts';
 import {
   CONTENT_TYPE_LABELS,
   formatArabicDate,
+  getWorkDetailPath,
   isSafeUrl,
   normalizeImageUrl,
 } from '../lib/mediaUtils.ts';
-import { hasLikedWork, markWorkLiked } from '../lib/likesClient.ts';
+import { hasLikedWork, markWorkLiked, unmarkWorkLiked } from '../lib/likesClient.ts';
 import { isSettingEnabled } from '../lib/settingsDefaults.ts';
 import { resolveBackgroundStyle, resolveCardRadiusClass } from '../lib/themePresets.ts';
 import { useApp } from '../context/AppContext.tsx';
@@ -37,6 +38,7 @@ export function WorkCard({ item }: { item: WorkItem }) {
   const [liking, setLiking] = useState(false);
 
   const resolvedThumb = normalizeImageUrl(item.thumbnail_url);
+  const detailPath = getWorkDetailPath(item);
 
   useEffect(() => {
     setImgFailed(false);
@@ -58,21 +60,43 @@ export function WorkCard({ item }: { item: WorkItem }) {
   const cardBgStyle = resolveBackgroundStyle(settings.bg_cards, { isCard: true });
   const radiusClass = resolveCardRadiusClass(settings.card_radius);
 
-  const handleLike = async (e: React.MouseEvent) => {
+  const handleToggleLike = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (liked || liking) return;
+    if (liking) return;
+
+    const wasLiked = liked;
+    const prevCount = likesCount;
+    const nextLiked = !wasLiked;
+    const optimisticCount = nextLiked ? prevCount + 1 : Math.max(0, prevCount - 1);
+
     setLiking(true);
-    setLiked(true);
-    setLikesCount((c) => c + 1);
-    markWorkLiked(item.id);
+    setLiked(nextLiked);
+    setLikesCount(optimisticCount);
+    if (nextLiked) {
+      markWorkLiked(item.id);
+    } else {
+      unmarkWorkLiked(item.id);
+    }
+
     try {
-      const res = await fetch(`/api/public/works/${item.id}/like`, { method: 'POST' });
+      const endpoint = nextLiked
+        ? `/api/public/works/${item.id}/like`
+        : `/api/public/works/${item.id}/unlike`;
+      const res = await fetch(endpoint, { method: 'POST' });
       if (res.ok) {
         const data = (await res.json()) as { likes_count?: number };
         if (typeof data.likes_count === 'number') setLikesCount(data.likes_count);
+      } else {
+        setLiked(wasLiked);
+        setLikesCount(prevCount);
+        if (wasLiked) markWorkLiked(item.id);
+        else unmarkWorkLiked(item.id);
       }
     } catch {
-      // keep optimistic count
+      setLiked(wasLiked);
+      setLikesCount(prevCount);
+      if (wasLiked) markWorkLiked(item.id);
+      else unmarkWorkLiked(item.id);
     } finally {
       setLiking(false);
     }
@@ -80,11 +104,11 @@ export function WorkCard({ item }: { item: WorkItem }) {
 
   return (
     <article
-      onClick={() => navigate(`/work/${item.id}`)}
+      onClick={() => navigate(detailPath)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          navigate(`/work/${item.id}`);
+          navigate(detailPath);
         }
       }}
       tabIndex={0}
@@ -176,13 +200,14 @@ export function WorkCard({ item }: { item: WorkItem }) {
           <div className="flex items-center gap-2.5 shrink-0 tabular-nums">
             <button
               type="button"
-              onClick={handleLike}
-              disabled={liked}
-              title={liked ? 'شكراً لتشجيعك!' : 'تشجيع هذا العمل'}
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold transition-colors ${
+              onClick={handleToggleLike}
+              disabled={liking}
+              title={liked ? 'انقر مرة أخرى لإلغاء التشجيع' : 'تشجيع هذا العمل'}
+              aria-pressed={liked}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold transition-colors cursor-pointer ${
                 liked
-                  ? 'bg-rose-50 border-rose-200 text-rose-600'
-                  : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 cursor-pointer'
+                  ? 'bg-rose-50 border-rose-200 text-rose-600 hover:bg-rose-100'
+                  : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600'
               }`}
             >
               <Heart className={`w-3 h-3 ${liked ? 'fill-current' : ''}`} />

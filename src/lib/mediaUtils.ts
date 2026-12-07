@@ -324,3 +324,105 @@ export function formatArabicDate(isoDate: string): string {
     return isoDate;
   }
 }
+
+export const WORK_ROUTE_CONTENT_TYPES: ContentType[] = [
+  'video',
+  'audio',
+  'image',
+  'pdf',
+  'presentation',
+  'project',
+];
+
+export function sanitizeCustomUrlSlug(raw: string | undefined): string {
+  if (!raw || typeof raw !== 'string') return '';
+  let cleaned = raw
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\.\./g, '')
+    .replace(/[?#&=<>"{}|^~[\]`]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/\/{2,}/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+
+  // Strip accidental leading content type prefix if user pasted e.g. /audio/128/nature
+  cleaned = cleaned.replace(/^(video|audio|image|pdf|presentation|project|work)\//i, '');
+
+  const parts = cleaned
+    .split('/')
+    .map((p) => p.replace(/^-+|-+$/g, '').trim())
+    .filter(Boolean)
+    .slice(0, 3);
+
+  return parts.join('/').slice(0, 140);
+}
+
+export function slugifyWorkTitleFallback(title: string | undefined): string {
+  const cleaned = String(title || '')
+    .trim()
+    .replace(/[^\p{L}\p{N}\s_-]+/gu, '')
+    .replace(/\s+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned.slice(0, 64) || 'item';
+}
+
+export function getWorkDetailPath(item: {
+  id: number;
+  content_type?: ContentType | string;
+  title?: string;
+  url_slug?: string;
+}): string {
+  const typeSeg = WORK_ROUTE_CONTENT_TYPES.includes(item.content_type as ContentType)
+    ? String(item.content_type)
+    : 'project';
+  const custom = sanitizeCustomUrlSlug(item.url_slug);
+  if (custom) {
+    const encoded = custom
+      .split('/')
+      .map((s) => encodeURIComponent(s))
+      .join('/');
+    if (custom.includes('/')) {
+      return `/${typeSeg}/${encoded}`;
+    }
+    return `/${typeSeg}/${item.id}/${encoded}`;
+  }
+  const fallbackSlug = encodeURIComponent(slugifyWorkTitleFallback(item.title));
+  return `/${typeSeg}/${item.id}/${fallbackSlug}`;
+}
+
+export function parseWorkDetailRoute(pathname: string): {
+  isWorkRoute: boolean;
+  legacyId?: number;
+  contentType?: ContentType;
+  slugPath?: string;
+} {
+  if (pathname.startsWith('/work/')) {
+    const legacyId = Number(pathname.replace('/work/', '').split('/')[0]);
+    return {
+      isWorkRoute: true,
+      legacyId: Number.isInteger(legacyId) && legacyId > 0 ? legacyId : undefined,
+    };
+  }
+
+  const m = pathname.match(/^\/(video|audio|image|pdf|presentation|project)\/(.+)$/);
+  if (m) {
+    let decoded = m[2].replace(/^\/+|\/+$/g, '');
+    try {
+      decoded = decoded
+        .split('/')
+        .map((seg) => decodeURIComponent(seg))
+        .join('/');
+    } catch {
+      // keep raw
+    }
+    return {
+      isWorkRoute: true,
+      contentType: m[1] as ContentType,
+      slugPath: decoded,
+    };
+  }
+
+  return { isWorkRoute: false };
+}
+

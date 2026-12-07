@@ -4,6 +4,7 @@ import type {
   ClubsStyle,
   CommentsPlacement,
   CommentsStyle,
+  CompetitionCardStyle,
   CompetitionItem,
   CompetitionsPlacement,
   CompetitionsStyle,
@@ -27,6 +28,7 @@ import type {
   RadioScheduleStyle,
   RadioThemeId,
   SchoolClubItem,
+  SeriesNavPosition,
   SeriesPlacement,
   SeriesStyle,
   SocialIconKey,
@@ -36,6 +38,7 @@ import type {
   WorkSeriesItem,
 } from '../types.ts';
 import { isSafeUrl, normalizeImageUrl } from './mediaUtils.ts';
+import { isSafeBackgroundValue, normalizeBackgroundValue } from './themePresets.ts';
 
 export const DEFAULT_FAQ_ITEMS: FaqItem[] = [
   {
@@ -240,6 +243,21 @@ export const VALID_EVENTS_CARD_THEMES: EventsCardThemeId[] = [
 ];
 export const VALID_EVENTS_CARD_RADII: EventsCardRadius[] = ['sharp', 'rounded', 'soft'];
 export const VALID_EVENTS_CARD_SHADOWS: EventsCardShadow[] = ['flat', 'soft', 'elevated'];
+export const VALID_SERIES_NAV_POSITIONS: SeriesNavPosition[] = [
+  'start',
+  'after_audio',
+  'middle',
+  'before_about',
+  'end',
+];
+export const VALID_COMPETITION_CARD_STYLES: CompetitionCardStyle[] = [
+  'inherit',
+  'podium',
+  'cards',
+  'compact',
+  'royal-gold',
+  'glass-modern',
+];
 
 export const EVENTS_CARD_THEME_OPTIONS: Array<{
   id: EventsCardThemeId;
@@ -660,6 +678,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   comments_limit: '20',
   series_enabled: '1',
   series_show_in_nav: '1',
+  series_nav_position: 'after_audio',
   series_title: 'السلاسل وقوائم التشغيل التربوية',
   series_placement: 'home_bottom',
   series_style: 'cards',
@@ -1024,6 +1043,15 @@ export function parseSeriesItemsJson(raw: string | undefined): WorkSeriesItem[] 
       .map((item, idx) => {
         const coverRaw = typeof item.cover_url === 'string' ? normalizeImageUrl(item.cover_url.trim()) : '';
         const colorRaw = typeof item.accent_color === 'string' ? item.accent_color.trim() : '';
+        const mediaLines =
+          typeof item.media_url === 'string'
+            ? item.media_url
+                .split(/[\r\n;]+/g)
+                .map((u) => u.trim())
+                .filter((u) => isSafeUrl(u))
+                .join('\n')
+                .slice(0, 1000)
+            : '';
         return {
           id:
             typeof item.id === 'string' && item.id.trim()
@@ -1033,6 +1061,7 @@ export function parseSeriesItemsJson(raw: string | undefined): WorkSeriesItem[] 
           description:
             typeof item.description === 'string' ? item.description.trim().slice(0, 320) : '',
           cover_url: coverRaw && isSafeUrl(coverRaw) ? coverRaw : '',
+          media_url: mediaLines,
           accent_color: /^#[0-9a-fA-F]{6}$/.test(colorRaw) ? colorRaw : '#1E40AF',
           enabled: item.enabled !== false,
         };
@@ -1102,6 +1131,22 @@ export function parseClubsListJson(raw: string | undefined): SchoolClubItem[] {
   }
 }
 
+export function resolveEffectiveCompetitionStatus(
+  comp: Pick<CompetitionItem, 'status' | 'start_date_iso' | 'end_date_iso'>,
+  nowMs = Date.now()
+): 'active' | 'upcoming' | 'ended' {
+  if (comp.status === 'ended') return 'ended';
+  if (comp.start_date_iso) {
+    const startMs = new Date(comp.start_date_iso).getTime();
+    if (!Number.isNaN(startMs) && nowMs < startMs) return 'upcoming';
+  }
+  if (comp.end_date_iso) {
+    const endMs = new Date(comp.end_date_iso).getTime();
+    if (!Number.isNaN(endMs) && nowMs >= endMs) return 'ended';
+  }
+  return comp.status === 'upcoming' && !comp.start_date_iso ? 'upcoming' : 'active';
+}
+
 export function parseCompetitionsJson(raw: string | undefined): CompetitionItem[] {
   if (raw === undefined || raw === null || raw === '') return [];
   try {
@@ -1128,6 +1173,12 @@ export function parseCompetitionsJson(raw: string | undefined): CompetitionItem[
               )
             )
           : [];
+        const rawBg = typeof item.card_bg === 'string' ? item.card_bg.trim() : '';
+        const card_bg = rawBg && isSafeBackgroundValue(rawBg) ? normalizeBackgroundValue(rawBg) : '';
+        const rawStyle = String(item.card_style || 'inherit') as CompetitionCardStyle;
+        const card_style: CompetitionCardStyle = VALID_COMPETITION_CARD_STYLES.includes(rawStyle)
+          ? rawStyle
+          : 'inherit';
         return {
           id:
             typeof item.id === 'string' && item.id.trim()
@@ -1140,10 +1191,14 @@ export function parseCompetitionsJson(raw: string | undefined): CompetitionItem[
             typeof item.badge_label === 'string' && item.badge_label.trim()
               ? item.badge_label.trim().slice(0, 50)
               : 'مسابقة تفاعلية',
+          start_date_iso:
+            typeof item.start_date_iso === 'string' ? item.start_date_iso.trim().slice(0, 40) : '',
           end_date_iso:
             typeof item.end_date_iso === 'string' ? item.end_date_iso.trim().slice(0, 40) : '',
           status,
           work_ids,
+          card_bg,
+          card_style,
           enabled: item.enabled !== false,
         };
       });

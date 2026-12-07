@@ -67,6 +67,18 @@ export function VisitorHeader() {
       }
     }
 
+    const seriesNavLink: ResolvedNavLink | null =
+      settings.series_enabled === '1' &&
+      settings.series_show_in_nav === '1' &&
+      !hiddenSet.has('nav_series')
+        ? {
+            key: 'nav_series',
+            label: (settings.series_title || '').trim() || 'السلاسل التعليمية',
+            path: '/series',
+            external: false,
+          }
+        : null;
+
     const autoLinks: ResolvedNavLink[] = [];
     if (
       settings.honor_roll_enabled !== '0' &&
@@ -94,18 +106,6 @@ export function VisitorHeader() {
       });
     }
     if (
-      settings.series_enabled === '1' &&
-      settings.series_show_in_nav === '1' &&
-      !hiddenSet.has('nav_series')
-    ) {
-      autoLinks.push({
-        key: 'nav_series',
-        label: (settings.series_title || '').trim() || 'السلاسل التعليمية',
-        path: '/series',
-        external: false,
-      });
-    }
-    if (
       settings.clubs_enabled === '1' &&
       settings.clubs_show_in_nav === '1' &&
       !hiddenSet.has('nav_clubs')
@@ -118,7 +118,29 @@ export function VisitorHeader() {
       });
     }
 
-    return [...builtIn, ...autoLinks, ...customResolved];
+    const pos = settings.series_nav_position || 'after_audio';
+    const builtInCopy = [...builtIn];
+    const autoCopy = [...autoLinks];
+    const customCopy = [...customResolved];
+
+    if (seriesNavLink) {
+      if (pos === 'start') {
+        const homeIdx = builtInCopy.findIndex((i) => i.key === 'nav_home_label');
+        builtInCopy.splice(homeIdx >= 0 ? homeIdx + 1 : 0, 0, seriesNavLink);
+      } else if (pos === 'after_audio') {
+        const audioIdx = builtInCopy.findIndex((i) => i.key === 'nav_audio_label');
+        builtInCopy.splice(audioIdx >= 0 ? audioIdx + 1 : Math.min(3, builtInCopy.length), 0, seriesNavLink);
+      } else if (pos === 'middle') {
+        builtInCopy.splice(Math.floor(builtInCopy.length / 2), 0, seriesNavLink);
+      } else if (pos === 'end') {
+        customCopy.push(seriesNavLink);
+      } else {
+        // 'before_about' -> grouped with autoLinks before custom links
+        autoCopy.push(seriesNavLink);
+      }
+    }
+
+    return [...builtInCopy, ...autoCopy, ...customCopy];
   }, [settings]);
 
   const handleNav = (path: string) => {
@@ -132,7 +154,7 @@ export function VisitorHeader() {
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs">
       {/* Top Identity & Search Bar */}
-      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
         <a
           href="/"
           onClick={(e) => {
@@ -183,7 +205,7 @@ export function VisitorHeader() {
         aria-label="التنقل الرئيسي"
         className="hidden lg:block border-t border-slate-100 bg-slate-50/75"
       >
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-center gap-2 xl:gap-2.5">
+        <div className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-center gap-2 xl:gap-2.5">
           {navLinks.map((link) => {
             const active = !link.external && (link.path.includes('?') ? currentFull === link.path : pathname === link.path);
             return (

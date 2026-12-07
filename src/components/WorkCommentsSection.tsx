@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -35,6 +35,12 @@ export function WorkCommentsSection({
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  // ضمان صارم: لا تظهر للزوار إلا العبارات المعتمدة من طرف المشرف
+  const approvedComments = useMemo(
+    () => comments.filter((c) => c.status === 'approved'),
+    [comments]
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -66,7 +72,7 @@ export function WorkCommentsSection({
       }
       setSuccessMsg(
         data.message ||
-          'تم استلام عبارتك التشجيعية بنجاح، وهي الآن قيد المراجعة الإدارية قبل ظهورها للزوار.'
+          'تم استلام عبارتك التشجيعية بنجاح، وهي الآن قيد المراجعة ولن تُنشر للزوار إلا بعد موافقة المشرف.'
       );
       setAuthorName('');
       setMessage('');
@@ -90,22 +96,22 @@ export function WorkCommentsSection({
           <div>
             <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900">{title}</h2>
             <p className="text-xs text-slate-500">
-              كلمات الدعم والتحفيز المعتمدة من الأسر والأساتذة للتلاميذ المبدعين
+              كلمات الدعم والتحفيز المعتمدة من المشرف الإداري للتلاميذ المبدعين
             </p>
           </div>
         </div>
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-slate-100 text-slate-700 tabular-nums">
           <HeartHandshake className="w-3.5 h-3.5 text-rose-600" />
-          <span>{comments.length} رسالة معتمدة</span>
+          <span>{approvedComments.length} رسالة معتمدة</span>
         </span>
       </div>
 
       {/* Approved comments display */}
-      {comments.length > 0 ? (
+      {approvedComments.length > 0 ? (
         <>
           {styleMode === 'cards' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {comments.map((c) => (
+              {approvedComments.map((c) => (
                 <div
                   key={c.id}
                   className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-2"
@@ -138,7 +144,7 @@ export function WorkCommentsSection({
 
           {styleMode === 'compact' && (
             <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 bg-slate-50/40">
-              {comments.map((c) => (
+              {approvedComments.map((c) => (
                 <div key={c.id} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2 text-xs">
@@ -159,7 +165,7 @@ export function WorkCommentsSection({
 
           {styleMode === 'timeline' && (
             <div className="space-y-4 border-r-2 border-blue-200 pr-4 mr-2">
-              {comments.map((c) => (
+              {approvedComments.map((c) => (
                 <div key={c.id} className="relative bg-slate-50 border border-slate-200/80 rounded-xl p-4">
                   <span className="absolute -right-[23px] top-4 w-3 h-3 rounded-full bg-[#1E40AF] ring-4 ring-white" />
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
@@ -195,7 +201,7 @@ export function WorkCommentsSection({
           <h3 className="text-sm font-bold text-slate-900">أرسل عبارة تشجيعية</h3>
           <span className="inline-flex items-center gap-1 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
             <Clock className="w-3 h-3" />
-            <span>تُراجع الرسائل من طرف الإدارة قبل نشرها</span>
+            <span>لا تُنشر العبارات للزوار إلا بعد موافقة المشرف</span>
           </span>
         </div>
 

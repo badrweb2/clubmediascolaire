@@ -1,12 +1,18 @@
 import React from 'react';
 import { ArrowLeft, Layers, ListVideo, PlayCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
-import { isSafeUrl, normalizeImageUrl } from '../lib/mediaUtils.ts';
+import { getWorkDetailPath, isSafeUrl, normalizeImageUrl } from '../lib/mediaUtils.ts';
 import { resolveBackgroundStyle, resolveCardRadiusClass } from '../lib/themePresets.ts';
-import type { SeriesStyle, WorkItem, WorkSeriesItem } from '../types.ts';
+import type {
+  SeriesExternalMediaItem,
+  SeriesStyle,
+  WorkItem,
+  WorkSeriesItem,
+} from '../types.ts';
 
 export interface SeriesWithWorks extends WorkSeriesItem {
   works: WorkItem[];
+  external_media?: SeriesExternalMediaItem[];
 }
 
 interface SeriesSectionProps {
@@ -62,6 +68,8 @@ export function SeriesSection({
             const cover = normalizeImageUrl(series.cover_url);
             const hasCover = Boolean(cover && isSafeUrl(cover));
             const firstWork = series.works[0];
+            const externalCount = series.external_media?.length || 0;
+            const totalCount = series.works.length + externalCount;
             return (
               <article
                 key={series.id}
@@ -87,7 +95,7 @@ export function SeriesSection({
                   )}
                   {showCount && (
                     <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-slate-900/80 text-white text-[11px] font-bold backdrop-blur-xs tabular-nums">
-                      {series.works.length} حلقات
+                      {totalCount} مواد
                     </span>
                   )}
                 </div>
@@ -110,12 +118,24 @@ export function SeriesSection({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          navigate(`/work/${firstWork.id}`);
+                          navigate(getWorkDetailPath(firstWork));
                         }}
                         className="inline-flex items-center gap-1.5 font-semibold text-[#1E40AF] hover:underline cursor-pointer"
                       >
                         <PlayCircle className="w-4 h-4" />
                         <span>ابدأ الحلقة الأولى</span>
+                      </button>
+                    ) : externalCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigate(`/series?id=${encodeURIComponent(series.id)}`);
+                        }}
+                        className="inline-flex items-center gap-1.5 font-semibold text-[#1E40AF] hover:underline cursor-pointer"
+                      >
+                        <PlayCircle className="w-4 h-4" />
+                        <span>تشغيل مواد السلسلة</span>
                       </button>
                     ) : (
                       <span className="text-slate-400">قيد إضافة الحلقات</span>
@@ -134,66 +154,72 @@ export function SeriesSection({
 
       {styleMode === 'list' && (
         <div className="space-y-3">
-          {items.map((series) => (
-            <div
-              key={series.id}
-              onClick={() => navigate(`/series?id=${encodeURIComponent(series.id)}`)}
-              style={cardBgStyle}
-              className={`bg-white border border-slate-200 ${radiusClass} p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer hover:border-blue-300 hover:shadow-sm transition-all`}
-            >
-              <div className="flex items-center gap-4 min-w-0">
-                <div
-                  style={{ backgroundColor: series.accent_color || '#1E40AF' }}
-                  className="w-12 h-12 rounded-xl text-white flex items-center justify-center shrink-0"
-                >
-                  <ListVideo className="w-6 h-6" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-display text-base font-bold text-slate-900">{series.title}</h3>
-                    {showCount && (
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-[#1E40AF] tabular-nums">
-                        {series.works.length} حلقات
-                      </span>
+          {items.map((series) => {
+            const totalCount = series.works.length + (series.external_media?.length || 0);
+            return (
+              <div
+                key={series.id}
+                onClick={() => navigate(`/series?id=${encodeURIComponent(series.id)}`)}
+                style={cardBgStyle}
+                className={`bg-white border border-slate-200 ${radiusClass} p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer hover:border-blue-300 hover:shadow-sm transition-all`}
+              >
+                <div className="flex items-center gap-4 min-w-0">
+                  <div
+                    style={{ backgroundColor: series.accent_color || '#1E40AF' }}
+                    className="w-12 h-12 rounded-xl text-white flex items-center justify-center shrink-0"
+                  >
+                    <ListVideo className="w-6 h-6" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-display text-base font-bold text-slate-900">{series.title}</h3>
+                      {showCount && (
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-[#1E40AF] tabular-nums">
+                          {totalCount} مواد
+                        </span>
+                      )}
+                    </div>
+                    {showDescription && series.description && (
+                      <p className="text-xs sm:text-sm text-slate-600 mt-1 line-clamp-1">
+                        {series.description}
+                      </p>
                     )}
                   </div>
-                  {showDescription && series.description && (
-                    <p className="text-xs sm:text-sm text-slate-600 mt-1 line-clamp-1">
-                      {series.description}
-                    </p>
-                  )}
                 </div>
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E40AF] shrink-0">
+                  <span>عرض الحلقات</span>
+                  <ArrowLeft className="w-4 h-4" />
+                </span>
               </div>
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E40AF] shrink-0">
-                <span>عرض الحلقات</span>
-                <ArrowLeft className="w-4 h-4" />
-              </span>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
       {styleMode === 'compact' && (
         <div className="flex flex-wrap gap-3">
-          {items.map((series) => (
-            <button
-              key={series.id}
-              type="button"
-              onClick={() => navigate(`/series?id=${encodeURIComponent(series.id)}`)}
-              className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:border-[#1E40AF] hover:bg-blue-50/40 text-sm font-semibold text-slate-800 shadow-xs transition-all cursor-pointer"
-            >
-              <span
-                style={{ backgroundColor: series.accent_color || '#1E40AF' }}
-                className="w-2.5 h-2.5 rounded-full shrink-0"
-              />
-              <span>{series.title}</span>
-              {showCount && (
-                <span className="text-xs font-mono text-slate-500 tabular-nums">
-                  ({series.works.length})
-                </span>
-              )}
-            </button>
-          ))}
+          {items.map((series) => {
+            const totalCount = series.works.length + (series.external_media?.length || 0);
+            return (
+              <button
+                key={series.id}
+                type="button"
+                onClick={() => navigate(`/series?id=${encodeURIComponent(series.id)}`)}
+                className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:border-[#1E40AF] hover:bg-blue-50/40 text-sm font-semibold text-slate-800 shadow-xs transition-all cursor-pointer"
+              >
+                <span
+                  style={{ backgroundColor: series.accent_color || '#1E40AF' }}
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                />
+                <span>{series.title}</span>
+                {showCount && (
+                  <span className="text-xs font-mono text-slate-500 tabular-nums">
+                    ({totalCount})
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
     </div>

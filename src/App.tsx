@@ -22,8 +22,10 @@ import { AdminWorksPage } from './pages/admin/AdminWorksPage.tsx';
 import { AdminCategoriesPage } from './pages/admin/AdminCategoriesPage.tsx';
 import { AdminSettingsPage } from './pages/admin/AdminSettingsPage.tsx';
 import { isSettingEnabled } from './lib/settingsDefaults.ts';
+import { parseWorkDetailRoute } from './lib/mediaUtils.ts';
 import { resolveBackgroundStyle } from './lib/themePresets.ts';
-import type { AdminPermission } from './types.ts';
+import { CompetitionsSection } from './components/CompetitionsSection.tsx';
+import type { AdminPermission, CompetitionsStyle } from './types.ts';
 
 function ProtectedAdminGate({
   children,
@@ -78,7 +80,7 @@ function ProtectedAdminGate({
 }
 
 function RouterView() {
-  const { pathname, settings } = useApp();
+  const { pathname, searchParams, navigate, settings } = useApp();
   const [showBackToTop, setShowBackToTop] = useState(false);
 
   useEffect(() => {
@@ -145,6 +147,7 @@ function RouterView() {
   // Public Visitor Interface (zero admin affordances)
   let publicContent: React.ReactNode = <HomePage />;
   let routeBgRaw = settings.bg_home || settings.bg_site;
+  const parsedWorkRoute = parseWorkDetailRoute(pathname);
 
   if (pathname === '/works') {
     publicContent = <CatalogPage mode="all" />;
@@ -173,6 +176,41 @@ function RouterView() {
   } else if (pathname === '/competitions') {
     publicContent = <CatalogPage mode="competitions" />;
     routeBgRaw = settings.bg_pages || settings.bg_site;
+  } else if (pathname === '/competition' || pathname.startsWith('/competition/')) {
+    const paramCompId =
+      pathname.startsWith('/competition/')
+        ? decodeURIComponent(pathname.replace('/competition/', '').split('/')[0] || '')
+        : searchParams.get('id') || '';
+    publicContent = (
+      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => navigate('/', { restoreScroll: true })}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-200 text-sm font-semibold text-slate-700 hover:text-[#1E40AF] hover:border-blue-200 shadow-xs cursor-pointer"
+          >
+            <span>← العودة إلى الرئيسية</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/competitions')}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm font-medium text-slate-700 hover:border-amber-300 cursor-pointer"
+          >
+            <span>أرشيف قسم المسابقات والتحديات</span>
+          </button>
+        </div>
+        <CompetitionsSection
+          title={settings.competitions_title || 'مسابقة أفضل مشروع وإبداع للموسم الدراسي'}
+          styleMode={(settings.competitions_style as CompetitionsStyle) || 'podium'}
+          allowVoting={settings.competitions_allow_voting !== '0'}
+          showResults={settings.competitions_show_results !== '0'}
+          showCountdown={settings.competitions_show_countdown !== '0'}
+          selectedCompetitionId={paramCompId || undefined}
+          standaloneMode
+        />
+      </div>
+    );
+    routeBgRaw = settings.bg_pages || settings.bg_site;
   } else if (pathname === '/designs') {
     publicContent = <CatalogPage mode="designs" />;
     routeBgRaw = settings.bg_pages || settings.bg_site;
@@ -194,9 +232,14 @@ function RouterView() {
   } else if (pathname === '/about') {
     publicContent = <AboutPage />;
     routeBgRaw = settings.bg_pages || settings.bg_site;
-  } else if (pathname.startsWith('/work/')) {
-    const workId = Number(pathname.replace('/work/', ''));
-    publicContent = <WorkDetailPage workId={Number.isInteger(workId) && workId > 0 ? workId : 0} />;
+  } else if (parsedWorkRoute.isWorkRoute) {
+    publicContent = (
+      <WorkDetailPage
+        workId={parsedWorkRoute.legacyId}
+        workType={parsedWorkRoute.contentType}
+        workSlugPath={parsedWorkRoute.slugPath}
+      />
+    );
     routeBgRaw = settings.bg_work_detail || settings.bg_pages || settings.bg_site;
   }
 

@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS work_items (
   views_count INTEGER NOT NULL DEFAULT 0,
   likes_count INTEGER NOT NULL DEFAULT 0,
   sort_order INTEGER NOT NULL DEFAULT 0,
+  url_slug TEXT NOT NULL DEFAULT '',
   is_sample INTEGER NOT NULL DEFAULT 0,
   created_by TEXT NOT NULL DEFAULT '',
   approved_by TEXT NOT NULL DEFAULT '',

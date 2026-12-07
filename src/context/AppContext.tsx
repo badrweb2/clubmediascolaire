@@ -12,6 +12,7 @@ import {
   setUiSoundsEnabled,
 } from '../lib/uiSounds.ts';
 import { resolveFontFamilyStack } from '../lib/themePresets.ts';
+import { parseWorkDetailRoute } from '../lib/mediaUtils.ts';
 
 interface SessionOptions {
   displayName?: string;
@@ -19,10 +20,14 @@ interface SessionOptions {
   isPrimary?: boolean;
 }
 
+export interface NavigateOptions {
+  restoreScroll?: boolean;
+}
+
 interface AppContextValue {
   pathname: string;
   searchParams: URLSearchParams;
-  navigate: (to: string) => void;
+  navigate: (to: string, options?: NavigateOptions) => void;
   lastPublicRoute: string | null;
   settings: PlatformSettings;
   categories: Category[];
@@ -93,10 +98,75 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     envManaged: false,
   });
   const visitSentRef = useRef(false);
+  const scrollMapRef = useRef<Record<string, number>>((() => {
+    try {
+      const raw = window.sessionStorage.getItem('alhassan_scroll_map');
+      return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  })());
+  const restoreCleanupRef = useRef<(() => void) | null>(null);
+
+  const scheduleScrollRestore = useCallback((targetY: number) => {
+    if (restoreCleanupRef.current) {
+      restoreCleanupRef.current();
+      restoreCleanupRef.current = null;
+    }
+    if (!Number.isFinite(targetY) || targetY <= 0) {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      return;
+    }
+
+    let cancelled = false;
+    let settled = false;
+    const cancel = () => {
+      cancelled = true;
+      window.removeEventListener('wheel', cancel);
+      window.removeEventListener('touchstart', cancel);
+    };
+    window.addEventListener('wheel', cancel, { passive: true, once: true });
+    window.addEventListener('touchstart', cancel, { passive: true, once: true });
+
+    const attempt = () => {
+      if (cancelled) return;
+      const maxScrollable = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      if (maxScrollable >= targetY - 40) {
+        window.scrollTo({ top: targetY, behavior: 'instant' as ScrollBehavior });
+        if (Math.abs(window.scrollY - targetY) <= 45) {
+          settled = true;
+        }
+      } else {
+        window.scrollTo({ top: Math.min(targetY, maxScrollable), behavior: 'instant' as ScrollBehavior });
+      }
+    };
+
+    const startTime = Date.now();
+    const timer = window.setInterval(() => {
+      if (cancelled || settled || Date.now() - startTime > 1500) {
+        window.clearInterval(timer);
+        if (!cancelled && !settled) attempt();
+        return;
+      }
+      attempt();
+    }, 60);
+
+    requestAnimationFrame(() => attempt());
+
+    restoreCleanupRef.current = () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('wheel', cancel);
+      window.removeEventListener('touchstart', cancel);
+    };
+  }, []);
 
   useEffect(() => {
     const cleanupSounds = initGlobalUiSounds();
-    return cleanupSounds;
+    return () => {
+      cleanupSounds();
+      if (restoreCleanupRef.current) restoreCleanupRef.current();
+    };
   }, []);
 
   useEffect(() => {
@@ -128,32 +198,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onPopState = () => {
-      setLocationUrl(window.location.pathname + window.location.search);
+      const nextFull = window.location.pathname + window.location.search;
+      setLocationUrl(nextFull);
+      const savedY = scrollMapRef.current[nextFull];
+      if (typeof savedY === 'number' && savedY > 0) {
+        scheduleScrollRestore(savedY);
+      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [scheduleScrollRestore]);
 
-  const navigate = useCallback((to: string) => {
-    const current = window.location.pathname + window.location.search;
-    if (
-      !window.location.pathname.startsWith('/admin') &&
-      !window.location.pathname.startsWith('/work/')
-    ) {
-      setLastPublicRoute(current);
-      try {
-        window.sessionStorage.setItem('alhassan_last_public_route', current);
-      } catch {
-        // ignore
+  const navigate = useCallback(
+    (to: string, options?: NavigateOptions) => {
+      const currentPathOnly = window.location.pathname;
+      const current = currentPathOnly + window.location.search;
+      const isWorkPage = parseWorkDetailRoute(currentPathOnly).isWorkRoute;
+
+      if (!currentPathOnly.startsWith('/admin') && !isWorkPage) {
+        scrollMapRef.current[current] = window.scrollY;
+        setLastPublicRoute(current);
+        try {
+          window.sessionStorage.setItem('alhassan_last_public_route', current);
+          window.sessionStorage.setItem('alhassan_scroll_map', JSON.stringify(scrollMapRef.current));
+        } catch {
+          // ignore
+        }
       }
-    }
-    if (to !== current) {
-      playNavSound();
-      window.history.pushState({}, '', to);
-      setLocationUrl(to);
-    }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  }, []);
+
+      if (to !== current) {
+        playNavSound();
+        window.history.pushState({}, '', to);
+        setLocationUrl(to);
+      }
+
+      if (options?.restoreScroll) {
+        const savedY = scrollMapRef.current[to];
+        scheduleScrollRestore(typeof savedY === 'number' ? savedY : 0);
+      } else {
+        if (restoreCleanupRef.current) {
+          restoreCleanupRef.current();
+          restoreCleanupRef.current = null;
+        }
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      }
+    },
+    [scheduleScrollRestore]
+  );
 
   const apiFetch = useCallback(
     async <T,>(url: string, init: RequestInit = {}): Promise<T> => {

@@ -71,6 +71,7 @@ export interface WorkItem {
   likes_count: number;
   comments_count?: number;
   sort_order: number;
+  url_slug?: string;
   is_sample: boolean;
   created_by?: string;
   approved_by?: string;
@@ -240,6 +241,7 @@ export interface PlatformSettings {
   // Series & Playlists System
   series_enabled: string;
   series_show_in_nav: string;
+  series_nav_position: string;
   series_title: string;
   series_placement: string;
   series_style: string;
@@ -302,10 +304,12 @@ export type CommentsPlacement = 'below_player' | 'below_details';
 export type CommentsStyle = 'cards' | 'compact' | 'timeline';
 export type SeriesPlacement = 'home_top' | 'home_bottom' | 'page_only' | 'both';
 export type SeriesStyle = 'cards' | 'list' | 'compact';
+export type SeriesNavPosition = 'start' | 'after_audio' | 'middle' | 'before_about' | 'end';
 export type ClubsPlacement = 'home_top' | 'home_bottom' | 'page_only' | 'both';
 export type ClubsStyle = 'cards' | 'compact' | 'spotlight';
 export type CompetitionsPlacement = 'home_top' | 'home_bottom' | 'competitions_page' | 'both';
 export type CompetitionsStyle = 'podium' | 'cards' | 'compact';
+export type CompetitionCardStyle = 'inherit' | 'podium' | 'cards' | 'compact' | 'royal-gold' | 'glass-modern';
 
 export interface WorkCommentItem {
   id: number;
@@ -319,11 +323,22 @@ export interface WorkCommentItem {
   created_at: string;
 }
 
+export interface SeriesExternalMediaItem {
+  id: string;
+  title: string;
+  streamUrl: string;
+  embedUrl: string;
+  gdriveFileId: string | null;
+  originalUrl: string;
+  kind: 'audio' | 'video' | 'image' | 'pdf' | 'file';
+}
+
 export interface WorkSeriesItem {
   id: string;
   title: string;
   description: string;
   cover_url: string;
+  media_url?: string;
   accent_color: string;
   enabled: boolean;
 }
@@ -348,13 +363,17 @@ export interface CompetitionItem {
   title: string;
   description: string;
   badge_label: string;
+  start_date_iso?: string;
   end_date_iso: string;
   status: 'active' | 'upcoming' | 'ended';
   work_ids: number[];
+  card_bg?: string;
+  card_style?: CompetitionCardStyle;
   enabled: boolean;
 }
 
 export interface CompetitionPublicView extends CompetitionItem {
+  effective_status?: 'active' | 'upcoming' | 'ended';
   total_votes: number;
   user_voted_work_id: number | null;
   nominees: Array<{

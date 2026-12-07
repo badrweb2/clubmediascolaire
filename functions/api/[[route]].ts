@@ -5,6 +5,7 @@ import {
   isSafeUrl,
   normalizeImageUrl,
   parseMediaUrlClient,
+  sanitizeCustomUrlSlug,
 } from '../../src/lib/mediaUtils.ts';
 import {
   ALL_ADMIN_PERMISSIONS,
@@ -33,6 +34,7 @@ import {
   VALID_RADIO_SCHEDULE_PLACEMENTS,
   VALID_RADIO_SCHEDULE_STYLES,
   VALID_RADIO_THEMES,
+  VALID_SERIES_NAV_POSITIONS,
   VALID_SERIES_PLACEMENTS,
   VALID_SERIES_STYLES,
   VALID_SOCIAL_ICONS,
@@ -46,11 +48,13 @@ import {
   parseEventsCalendarJson,
   parseRadioScheduleJson,
   parseSeriesItemsJson,
+  resolveEffectiveCompetitionStatus,
 } from '../../src/lib/settingsDefaults.ts';
 import {
   isValidMultiUrlInput,
   parseMultiUrlInput,
   resolveMultiAudioSourceEntries,
+  resolveSeriesMediaEntries,
 } from '../../src/lib/gdriveFolder.ts';
 import {
   assemblePublicRadioTracks,
@@ -124,10 +128,13 @@ const CUSTOM_WORK_ORDER_SQL =
 
 const encoder = new TextEncoder();
 
-function jsonResponse(data: unknown, status = 200): Response {
+function jsonResponse(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...(extraHeaders || {}),
+    },
   });
 }
 
@@ -704,6 +711,9 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
   if (!workCols.some((c) => c.name === 'approved_by')) {
     await db.prepare(`ALTER TABLE work_items ADD COLUMN approved_by TEXT NOT NULL DEFAULT ''`).run();
   }
+  if (!workCols.some((c) => c.name === 'url_slug')) {
+    await db.prepare(`ALTER TABLE work_items ADD COLUMN url_slug TEXT NOT NULL DEFAULT ''`).run();
+  }
 
   const sortOrderMigrated = await db
     .prepare(`SELECT value FROM platform_settings WHERE key = '_internal_work_sort_order_migrated'`)
@@ -1027,6 +1037,7 @@ function mapWorkRow(row: Record<string, unknown>): WorkItem {
     likes_count: Number(row.likes_count || 0),
     comments_count: row.comments_count !== undefined ? Number(row.comments_count || 0) : undefined,
     sort_order: Number(row.sort_order || 0),
+    url_slug: String(row.url_slug || ''),
     is_sample: Boolean(row.is_sample),
     created_by: String(row.created_by || ''),
     approved_by: String(row.approved_by || ''),
@@ -1528,6 +1539,7 @@ function sanitizeWorkPayloadEdge(body: Record<string, unknown>) {
   if (introAudioRaw && !isSafeUrl(introAudioRaw)) {
     return { error: 'رابط المقدمة الصوتية غير صالح (يجب أن يبدأ بـ https:// أو http://).' } as const;
   }
+  const urlSlug = sanitizeCustomUrlSlug(typeof body.url_slug === 'string' ? body.url_slug : '');
 
   return {
     data: {
@@ -1562,6 +1574,7 @@ function sanitizeWorkPayloadEdge(body: Record<string, unknown>) {
       embed_status: body.embed_status === 'warning' || body.embed_status === 'blocked' ? body.embed_status : 'ok',
       embed_note: typeof body.embed_note === 'string' ? body.embed_note.trim() : '',
       sort_order: sortOrder,
+      url_slug: urlSlug,
     },
   } as const;
 }
@@ -2171,10 +2184,18 @@ export async function onRequest(context: EventContext): Promise<Response> {
       [...vis.params],
       'w.series_order ASC, w.id ASC'
     );
-    const items = seriesList.map((series) => ({
-      ...series,
-      works: allWorks.filter((w) => w.series_id === series.id),
-    }));
+    const items = await Promise.all(
+      seriesList.map(async (series) => {
+        const externalMedia = series.media_url
+          ? await resolveSeriesMediaEntries(series.media_url, series.title || 'مادة').catch(() => [])
+          : [];
+        return {
+          ...series,
+          works: allWorks.filter((w) => w.series_id === series.id),
+          external_media: externalMedia,
+        };
+      })
+    );
     return jsonResponse({ enabled: true, items });
   }
 
@@ -2246,6 +2267,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
         .sort((a, b) => b.votes - a.votes || a.work.id - b.work.id);
       return {
         ...comp,
+        effective_status: resolveEffectiveCompetitionStatus(comp),
         total_votes: nominees.reduce((sum, n) => sum + n.votes, 0),
         user_voted_work_id: userVotes.get(comp.id) ?? null,
         nominees,
@@ -2270,7 +2292,8 @@ export async function onRequest(context: EventContext): Promise<Response> {
     const competitions = parseCompetitionsJson(settings.competitions_json);
     const comp = competitions.find((c) => c.id === competitionId && c.enabled);
     if (!comp) return jsonResponse({ error: 'المسابقة غير موجودة أو غير مفعلة.' }, 404);
-    if (comp.status !== 'active') return jsonResponse({ error: 'هذه المسابقة ليست مفتوحة للتصويت حالياً.' }, 400);
+    const effectiveStatus = resolveEffectiveCompetitionStatus(comp);
+    if (effectiveStatus !== 'active') return jsonResponse({ error: 'هذه المسابقة ليست مفتوحة للتصويت حالياً.' }, 400);
     if (!comp.work_ids.includes(workId)) {
       return jsonResponse({ error: 'الإنتاج المحدد غير مرشح ضمن هذه المسابقة.' }, 400);
     }
@@ -2341,9 +2364,36 @@ export async function onRequest(context: EventContext): Promise<Response> {
   const workLikeMatch = path.match(/^\/api\/public\/works\/(\d+)\/like$/);
   if (method === 'POST' && workLikeMatch) {
     const id = Number(workLikeMatch[1]);
+    const body = (await request.json().catch(() => ({}))) as { action?: string };
+    const vis = buildPublicWorkVisibilitySqlD1('');
+    if (body?.action === 'unlike') {
+      await db
+        .prepare(
+          `UPDATE work_items SET likes_count = CASE WHEN likes_count > 0 THEN likes_count - 1 ELSE 0 END WHERE id = ? AND ${vis.sql}`
+        )
+        .bind(id, ...vis.params)
+        .run();
+    } else {
+      await db
+        .prepare(`UPDATE work_items SET likes_count = likes_count + 1 WHERE id = ? AND ${vis.sql}`)
+        .bind(id, ...vis.params)
+        .run();
+    }
+    const row = await db
+      .prepare('SELECT likes_count FROM work_items WHERE id = ?')
+      .bind(id)
+      .first<{ likes_count: number }>();
+    return jsonResponse({ ok: true, likes_count: Number(row?.likes_count || 0) });
+  }
+
+  const workUnlikeMatch = path.match(/^\/api\/public\/works\/(\d+)\/unlike$/);
+  if (method === 'POST' && workUnlikeMatch) {
+    const id = Number(workUnlikeMatch[1]);
     const vis = buildPublicWorkVisibilitySqlD1('');
     await db
-      .prepare(`UPDATE work_items SET likes_count = likes_count + 1 WHERE id = ? AND ${vis.sql}`)
+      .prepare(
+        `UPDATE work_items SET likes_count = CASE WHEN likes_count > 0 THEN likes_count - 1 ELSE 0 END WHERE id = ? AND ${vis.sql}`
+      )
       .bind(id, ...vis.params)
       .run();
     const row = await db
@@ -2368,21 +2418,14 @@ export async function onRequest(context: EventContext): Promise<Response> {
     return jsonResponse({ ok: true, views_count: Number(row?.views_count || 0) });
   }
 
-  const workSingleMatch = path.match(/^\/api\/public\/works\/(\d+)$/);
-  if (method === 'GET' && workSingleMatch) {
-    const id = Number(workSingleMatch[1]);
+  async function buildWorkDetailD1(item: WorkItem): Promise<Response> {
     const settings = await getSettingsD1(db);
     const vis = buildPublicWorkVisibilitySqlD1('w.');
-    const items = await queryWorksD1(
-      db,
-      `WHERE w.id = ? AND ${vis.sql} AND w.embed_status != 'blocked'`,
-      [id, ...vis.params],
-      'w.id DESC',
-      1
-    );
-    if (!items.length) return jsonResponse({ error: 'الإنتاج المطلوب غير متاح.' }, 404);
-    const item = items[0];
-    const relIds = [item.category_id, ...(item.subcategory_id ? [item.subcategory_id] : []), ...item.extra_category_ids];
+    const relIds = [
+      item.category_id,
+      ...(item.subcategory_id ? [item.subcategory_id] : []),
+      ...item.extra_category_ids,
+    ];
     const relFilter = buildCategoryFilterSqlD1(relIds);
     const commentLimitRaw = Number(settings.comments_limit);
     const commentLimit = Number.isFinite(commentLimitRaw)
@@ -2391,7 +2434,10 @@ export async function onRequest(context: EventContext): Promise<Response> {
 
     let seriesInfo: ReturnType<typeof parseSeriesItemsJson>[number] | null = null;
     if (item.series_id && isSettingEnabled(settings.series_enabled)) {
-      seriesInfo = parseSeriesItemsJson(settings.series_items_json).find((s) => s.id === item.series_id && s.enabled) || null;
+      seriesInfo =
+        parseSeriesItemsJson(settings.series_items_json).find(
+          (s) => s.id === item.series_id && s.enabled
+        ) || null;
     }
 
     const [related, commentsRes, seriesWorks] = await Promise.all([
@@ -2422,17 +2468,96 @@ export async function onRequest(context: EventContext): Promise<Response> {
     ]);
 
     const matchingClubs = isSettingEnabled(settings.clubs_enabled)
-      ? parseClubsListJson(settings.clubs_list_json).filter((c) => c.enabled && doesWorkMatchClub(item, c))
+      ? parseClubsListJson(settings.clubs_list_json).filter(
+          (c) => c.enabled && doesWorkMatchClub(item, c)
+        )
       : [];
 
-    return jsonResponse({
-      item,
-      related,
-      comments: commentsRes.results || [],
-      seriesInfo,
-      seriesWorks,
-      matchingClubs,
-    });
+    return jsonResponse(
+      {
+        item,
+        related,
+        comments: commentsRes.results || [],
+        seriesInfo,
+        seriesWorks,
+        matchingClubs,
+      },
+      200,
+      { 'Cache-Control': 'no-store' }
+    );
+  }
+
+  async function resolvePublicWorkMatchD1(params: {
+    idParam?: string;
+    typeParam?: string;
+    pathParam?: string;
+  }): Promise<WorkItem | null> {
+    const vis = buildPublicWorkVisibilitySqlD1('w.');
+    const rawType = typeof params.typeParam === 'string' ? params.typeParam.trim() : '';
+    const validType = VALID_CONTENT_TYPES.includes(rawType as ContentType) ? rawType : '';
+    const cleanSlugPath = sanitizeCustomUrlSlug(params.pathParam || '');
+
+    if (cleanSlugPath) {
+      const exactBySlug = await queryWorksD1(
+        db,
+        `WHERE w.url_slug = ? AND ${vis.sql} AND w.embed_status != 'blocked'`,
+        [cleanSlugPath, ...vis.params],
+        validType ? `CASE WHEN w.content_type = '${validType}' THEN 0 ELSE 1 END, w.id DESC` : 'w.id DESC',
+        1
+      );
+      if (exactBySlug.length > 0) return exactBySlug[0];
+    }
+
+    const idCandidateRaw = params.idParam || (cleanSlugPath ? cleanSlugPath.split('/')[0] : '');
+    const numericId = Number(idCandidateRaw);
+    if (Number.isInteger(numericId) && numericId > 0) {
+      const byId = await queryWorksD1(
+        db,
+        `WHERE w.id = ? AND ${vis.sql} AND w.embed_status != 'blocked'`,
+        [numericId, ...vis.params],
+        'w.id DESC',
+        1
+      );
+      if (byId.length > 0) return byId[0];
+    }
+
+    const fallbackSlug = sanitizeCustomUrlSlug(params.idParam || '');
+    if (fallbackSlug) {
+      const bySlug = await queryWorksD1(
+        db,
+        `WHERE w.url_slug = ? AND ${vis.sql} AND w.embed_status != 'blocked'`,
+        [fallbackSlug, ...vis.params],
+        'w.id DESC',
+        1
+      );
+      if (bySlug.length > 0) return bySlug[0];
+    }
+
+    return null;
+  }
+
+  if (method === 'GET' && path === '/api/public/works/resolve') {
+    const idParam = url.searchParams.get('id') || '';
+    const typeParam = url.searchParams.get('type') || '';
+    const pathParam = url.searchParams.get('path') || '';
+    if (!idParam && !pathParam) {
+      return jsonResponse({ error: 'معرف الإنتاج غير صالح.' }, 400, { 'Cache-Control': 'no-store' });
+    }
+    const item = await resolvePublicWorkMatchD1({ idParam, typeParam, pathParam });
+    if (!item) {
+      return jsonResponse({ error: 'الإنتاج المطلوب غير متاح.' }, 404, { 'Cache-Control': 'no-store' });
+    }
+    return buildWorkDetailD1(item);
+  }
+
+  const workSingleMatch = path.match(/^\/api\/public\/works\/([^/]+)$/);
+  if (method === 'GET' && workSingleMatch && workSingleMatch[1] !== 'resolve') {
+    const rawIdOrSlug = decodeURIComponent(workSingleMatch[1] || '').trim();
+    const item = await resolvePublicWorkMatchD1({ idParam: rawIdOrSlug });
+    if (!item) {
+      return jsonResponse({ error: 'الإنتاج المطلوب غير متاح.' }, 404, { 'Cache-Control': 'no-store' });
+    }
+    return buildWorkDetailD1(item);
   }
 
   // Public Student Portfolio & Honor Roll
@@ -3098,8 +3223,8 @@ export async function onRequest(context: EventContext): Promise<Response> {
           title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
           content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
           thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
-          status, featured, embed_status, embed_note, sort_order, created_by, approved_by, is_sample
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+          status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
       `;
 
       const stmts = prepared.map((entry) => {
@@ -3136,6 +3261,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
             d.embed_status,
             d.embed_note,
             effectiveOrder,
+            d.url_slug,
             auth.username,
             approvedBy
           );
@@ -3160,6 +3286,18 @@ export async function onRequest(context: EventContext): Promise<Response> {
       const parsed = sanitizeWorkPayloadEdge(body);
       if ('error' in parsed) return jsonResponse({ error: parsed.error }, 400);
       const d = parsed.data;
+      if (d.url_slug) {
+        const dupSlug = await db
+          .prepare('SELECT id FROM work_items WHERE url_slug = ? AND content_type = ? LIMIT 1')
+          .bind(d.url_slug, d.content_type)
+          .first<{ id: number }>();
+        if (dupSlug) {
+          return jsonResponse(
+            { error: 'مسار الرابط المخصص مستعمل بالفعل في موضوع آخر من نفس النوع. اختر مساراً مختلفاً.' },
+            400
+          );
+        }
+      }
       const assistantOnly = isAssistantTeacherOnlyD1(auth);
       const finalStatus: PublishStatus = assistantOnly ? 'pending_review' : d.status;
       const finalFeatured = assistantOnly ? 0 : d.featured;
@@ -3178,8 +3316,8 @@ export async function onRequest(context: EventContext): Promise<Response> {
             title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
             content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
             thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
-            status, featured, embed_status, embed_note, sort_order, created_by, approved_by, is_sample
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+            status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
         `)
         .bind(
           d.title,
@@ -3209,6 +3347,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
           d.embed_status,
           d.embed_note,
           effectiveOrder,
+          d.url_slug,
           auth.username,
           approvedBy
         )
@@ -3340,6 +3479,18 @@ export async function onRequest(context: EventContext): Promise<Response> {
         const parsed = sanitizeWorkPayloadEdge(body);
         if ('error' in parsed) return jsonResponse({ error: parsed.error }, 400);
         const d = parsed.data;
+        if (d.url_slug) {
+          const dupSlug = await db
+            .prepare('SELECT id FROM work_items WHERE url_slug = ? AND content_type = ? AND id != ? LIMIT 1')
+            .bind(d.url_slug, d.content_type, id)
+            .first<{ id: number }>();
+          if (dupSlug) {
+            return jsonResponse(
+              { error: 'مسار الرابط المخصص مستعمل بالفعل في موضوع آخر من نفس النوع. اختر مساراً مختلفاً.' },
+              400
+            );
+          }
+        }
         const finalStatus: PublishStatus = assistantOnly ? 'pending_review' : d.status;
         const finalFeatured = assistantOnly ? 0 : d.featured;
         const finalPublishAt = assistantOnly ? '' : d.publish_at;
@@ -3359,7 +3510,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
               content_type = ?, source_method = ?, original_url = ?,
               embed_url = ?, media_mime = ?, intro_audio_url = ?, thumbnail_url = ?, gallery_urls = ?, extra_media = ?,
               category_id = ?, subcategory_id = ?, extra_category_ids = ?, keywords = ?, status = ?, featured = ?,
-              embed_status = ?, embed_note = ?, sort_order = ?, created_by = ?, approved_by = ?, updated_at = datetime('now')
+              embed_status = ?, embed_note = ?, sort_order = ?, url_slug = ?, created_by = ?, approved_by = ?, updated_at = datetime('now')
             WHERE id = ?
           `)
           .bind(
@@ -3390,6 +3541,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
             d.embed_status,
             d.embed_note,
             d.sort_order,
+            d.url_slug,
             nextCreatedBy,
             nextApprovedBy,
             id
@@ -3881,6 +4033,11 @@ export async function onRequest(context: EventContext): Promise<Response> {
             if (k === 'comments_limit') {
               const lim = Number(trimmed);
               trimmed = Number.isFinite(lim) ? String(Math.max(3, Math.min(50, Math.floor(lim)))) : '20';
+            }
+            if (k === 'series_nav_position') {
+              if (!VALID_SERIES_NAV_POSITIONS.includes(trimmed as (typeof VALID_SERIES_NAV_POSITIONS)[number])) {
+                trimmed = 'after_audio';
+              }
             }
             if (k === 'series_placement') {
               if (!VALID_SERIES_PLACEMENTS.includes(trimmed as (typeof VALID_SERIES_PLACEMENTS)[number])) {
@@ -4378,8 +4535,8 @@ export async function onRequest(context: EventContext): Promise<Response> {
                 title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
                 content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
                 thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids,
-                keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, created_by, approved_by, is_sample
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, url_slug, created_by, approved_by, is_sample
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `)
             .bind(
               d.title,
@@ -4411,6 +4568,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
               Math.max(0, Number(w.views_count) || 0),
               Math.max(0, Number(w.likes_count) || 0),
               d.sort_order,
+              d.url_slug,
               typeof w.created_by === 'string' ? w.created_by.slice(0, 80) : '',
               typeof w.approved_by === 'string' ? w.approved_by.slice(0, 80) : '',
               w.is_sample ? 1 : 0

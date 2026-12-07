@@ -200,7 +200,7 @@ export function FloatingRadioPlayer({
   const innerClass =
     variant === 'pinned'
       ? 'w-full relative'
-      : 'max-w-6xl mx-auto pointer-events-auto relative';
+      : 'max-w-[1520px] mx-auto pointer-events-auto relative';
 
   return (
     <div className={wrapperClass} dir="rtl">

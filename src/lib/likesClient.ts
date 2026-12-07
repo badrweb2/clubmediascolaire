@@ -33,3 +33,11 @@ export function markWorkLiked(workId: number): void {
   set.add(workId);
   writeLikedSet(set);
 }
+
+export function unmarkWorkLiked(workId: number): void {
+  if (!Number.isInteger(workId) || workId <= 0) return;
+  const set = readLikedSet();
+  set.delete(workId);
+  writeLikedSet(set);
+}
+

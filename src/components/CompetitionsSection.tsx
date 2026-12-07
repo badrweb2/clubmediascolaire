@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowRight,
+  Calendar,
   CheckCircle2,
   Clock,
   Crown,
+  ExternalLink,
   Eye,
   Heart,
   Medal,
@@ -10,10 +13,14 @@ import {
   Vote,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
-import { isSafeUrl, normalizeImageUrl } from '../lib/mediaUtils.ts';
+import { getWorkDetailPath, isSafeUrl, normalizeImageUrl } from '../lib/mediaUtils.ts';
 import { isSettingEnabled } from '../lib/settingsDefaults.ts';
 import { resolveBackgroundStyle, resolveCardRadiusClass } from '../lib/themePresets.ts';
-import type { CompetitionPublicView, CompetitionsStyle } from '../types.ts';
+import type {
+  CompetitionCardStyle,
+  CompetitionPublicView,
+  CompetitionsStyle,
+} from '../types.ts';
 
 function getCompetitionVoterId(): string {
   try {
@@ -51,24 +58,60 @@ function saveLocalVote(compId: string, workId: number) {
   }
 }
 
-function formatCountdown(iso: string, nowMs: number): string {
+function formatArabicDateTime(iso?: string): string {
   if (!iso) return '';
-  const target = new Date(iso).getTime();
-  if (!Number.isFinite(target)) return '';
-  const diff = target - nowMs;
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('ar-MA', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(d);
+  } catch {
+    return iso.slice(0, 16).replace('T', ' ');
+  }
+}
+
+function formatDuration(diffMs: number, prefix: string): string {
+  const days = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+  const hours = Math.floor((diffMs / (1000 * 60 * 60)) % 24);
+  const mins = Math.floor((diffMs / (1000 * 60)) % 60);
+  return `${prefix}: ${days} ي • ${hours} س • ${mins} د`;
+}
+
+function formatCompetitionCountdown(
+  comp: CompetitionPublicView,
+  effectiveStatus: 'upcoming' | 'active' | 'ended',
+  nowMs: number
+): string {
+  if (effectiveStatus === 'upcoming' && comp.start_date_iso) {
+    const startMs = new Date(comp.start_date_iso).getTime();
+    if (Number.isFinite(startMs) && startMs > nowMs) {
+      return formatDuration(startMs - nowMs, 'يبدأ التصويت بعد');
+    }
+  }
+  if (effectiveStatus === 'ended') {
+    return 'انتهت فترة التصويت';
+  }
+  if (!comp.end_date_iso) return '';
+  const endMs = new Date(comp.end_date_iso).getTime();
+  if (!Number.isFinite(endMs)) return '';
+  const diff = endMs - nowMs;
   if (diff <= 0) return 'انتهت فترة التصويت';
-  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-  const hours = Math.floor((diff / (1000 * 60 * 60)) % 24);
-  const mins = Math.floor((diff / (1000 * 60)) % 60);
-  return `متبقي: ${days} ي • ${hours} س • ${mins} د`;
+  return formatDuration(diff, 'ينتهي التصويت بعد');
 }
 
 interface CompetitionsSectionProps {
   title?: string;
-  styleMode?: CompetitionsStyle;
+  styleMode?: CompetitionsStyle | CompetitionCardStyle;
   allowVoting?: boolean;
   showResults?: boolean;
   showCountdown?: boolean;
+  selectedCompetitionId?: string;
+  standaloneMode?: boolean;
 }
 
 export function CompetitionsSection({
@@ -77,6 +120,8 @@ export function CompetitionsSection({
   allowVoting = true,
   showResults = true,
   showCountdown = true,
+  selectedCompetitionId,
+  standaloneMode = false,
 }: CompetitionsSectionProps) {
   const { navigate, settings } = useApp();
   const [competitions, setCompetitions] = useState<CompetitionPublicView[]>([]);
@@ -171,51 +216,143 @@ export function CompetitionsSection({
     }
   };
 
-  if (loading || competitions.length === 0) return null;
+  if (loading) {
+    if (!standaloneMode) return null;
+    return (
+      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-12">
+        <div className="h-64 rounded-2xl bg-slate-100 animate-pulse" />
+      </div>
+    );
+  }
+
+  if (competitions.length === 0) {
+    if (!standaloneMode) return null;
+    return (
+      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-16 text-center space-y-4">
+        <Trophy className="w-12 h-12 mx-auto text-amber-500" />
+        <h1 className="font-display text-2xl font-bold text-slate-900">
+          لا توجد مسابقات مفعّلة حالياً
+        </h1>
+        <p className="text-sm text-slate-600">
+          يمكنك العودة إلى الصفحة الرئيسية وتصفح إبداعات التلاميذ المنشورة.
+        </p>
+        <button
+          type="button"
+          onClick={() => navigate('/')}
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1E40AF] text-white text-sm font-semibold hover:bg-[#1E3A8A] cursor-pointer"
+        >
+          <ArrowRight className="w-4 h-4" />
+          <span>العودة إلى الرئيسية</span>
+        </button>
+      </div>
+    );
+  }
+
+  const matchedCompetitions = selectedCompetitionId
+    ? competitions.filter((c) => c.id === selectedCompetitionId)
+    : competitions;
+  const visibleCompetitions = matchedCompetitions.length > 0 ? matchedCompetitions : competitions;
 
   return (
-    <div className="space-y-8">
+    <div
+      className={
+        standaloneMode
+          ? 'max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8'
+          : 'space-y-8'
+      }
+    >
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
             <Trophy className="w-5 h-5" />
           </div>
           <div>
             <div className="text-xs font-medium text-amber-700">تنافس إيجابي وتشجيع</div>
-            <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-900">{title}</h2>
+            {standaloneMode ? (
+              <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">{title}</h1>
+            ) : (
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-900">{title}</h2>
+            )}
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {standaloneMode && selectedCompetitionId && competitions.length > 1 && (
+            <button
+              type="button"
+              onClick={() => navigate('/competition')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <span>عرض جميع المسابقات ({competitions.length})</span>
+            </button>
+          )}
+          {standaloneMode ? (
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <ArrowRight className="w-4 h-4" />
+              <span>العودة إلى الرئيسية</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigate('/competition')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50/70 text-xs sm:text-sm font-semibold text-amber-900 hover:bg-amber-100 transition-colors cursor-pointer"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>فتح في صفحة مستقلة</span>
+            </button>
+          )}
         </div>
       </div>
 
       <div className="space-y-8">
-        {competitions.map((comp) => {
+        {visibleCompetitions.map((comp) => {
+          const effectiveStatus = comp.effective_status || comp.status;
+          const resolvedStyle =
+            !comp.card_style || comp.card_style === 'inherit' ? styleMode : comp.card_style;
+          const hasCustomBg = Boolean(comp.card_bg && comp.card_bg.trim());
+          const compCardStyle = hasCustomBg
+            ? resolveBackgroundStyle(comp.card_bg, { isCard: true })
+            : cardBgStyle;
           const userVotedWorkId = comp.user_voted_work_id ?? localVotes[comp.id] ?? null;
           const canVoteNow =
-            allowVoting && comp.status === 'active' && userVotedWorkId === null;
-          const countdownText = showCountdown ? formatCountdown(comp.end_date_iso, nowMs) : '';
+            allowVoting && effectiveStatus === 'active' && userVotedWorkId === null;
+          const countdownText = showCountdown
+            ? formatCompetitionCountdown(comp, effectiveStatus, nowMs)
+            : '';
+
+          const wrapperClass =
+            resolvedStyle === 'royal-gold' && !hasCustomBg
+              ? `bg-gradient-to-br from-amber-50/90 via-white to-amber-50/60 border-2 border-amber-300 ${radiusClass} p-6 sm:p-8 space-y-6 shadow-md`
+              : resolvedStyle === 'glass-modern' && !hasCustomBg
+                ? `bg-white/85 backdrop-blur-md border border-blue-200/80 ${radiusClass} p-6 sm:p-8 space-y-6 shadow-lg`
+                : `bg-white border border-slate-200 ${radiusClass} p-6 sm:p-8 space-y-6 shadow-xs`;
 
           return (
-            <div
-              key={comp.id}
-              style={cardBgStyle}
-              className={`bg-white border border-slate-200 ${radiusClass} p-6 sm:p-8 space-y-6 shadow-xs`}
-            >
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-                <div className="space-y-1.5">
+            <div key={comp.id} style={compCardStyle} className={wrapperClass}>
+              <div
+                className={`flex flex-col md:flex-row md:items-start justify-between gap-4 border-b border-slate-200/70 pb-4 ${
+                  hasCustomBg ? 'bg-white/85 backdrop-blur-xs rounded-2xl p-4 sm:p-5 border border-white/60' : ''
+                }`}
+              >
+                <div className="space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`text-xs font-bold px-3 py-1 rounded-full ${
-                        comp.status === 'active'
+                        effectiveStatus === 'active'
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : comp.status === 'upcoming'
+                          : effectiveStatus === 'upcoming'
                             ? 'bg-blue-50 text-blue-700 border border-blue-200'
                             : 'bg-slate-100 text-slate-600 border border-slate-200'
                       }`}
                     >
                       {comp.badge_label ||
-                        (comp.status === 'active'
+                        (effectiveStatus === 'active'
                           ? 'تصويت مفتوح'
-                          : comp.status === 'upcoming'
+                          : effectiveStatus === 'upcoming'
                             ? 'قريباً'
                             : 'مكتملة')}
                     </span>
@@ -225,12 +362,38 @@ export function CompetitionsSection({
                         <span>{countdownText}</span>
                       </span>
                     )}
+                    {!standaloneMode && (
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/competition?id=${encodeURIComponent(comp.id)}`)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#1E40AF] bg-blue-50/80 border border-blue-200 px-2.5 py-1 rounded-full hover:bg-blue-100 cursor-pointer"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>صفحة المسابقة</span>
+                      </button>
+                    )}
                   </div>
-                  <h3 className="font-display text-lg sm:text-xl font-bold text-slate-900">
+                  <h3 className="font-display text-lg sm:text-2xl font-bold text-slate-900">
                     {comp.title}
                   </h3>
                   {comp.description && (
                     <p className="text-sm text-slate-600 max-w-3xl">{comp.description}</p>
+                  )}
+                  {(comp.start_date_iso || comp.end_date_iso) && (
+                    <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-slate-500">
+                      {comp.start_date_iso && (
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                          <span>البدء: {formatArabicDateTime(comp.start_date_iso)}</span>
+                        </span>
+                      )}
+                      {comp.end_date_iso && (
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                          <span>الإغلاق: {formatArabicDateTime(comp.end_date_iso)}</span>
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -252,35 +415,38 @@ export function CompetitionsSection({
               )}
 
               {comp.nominees.length === 0 ? (
-                <p className="text-sm text-slate-500 text-center py-6">
+                <p className="text-sm text-slate-600 bg-white/80 rounded-xl text-center py-6">
                   لم يتم ترشيح أعمال لهذه المسابقة بعد.
                 </p>
               ) : (
                 <div
                   className={
-                    styleMode === 'compact'
+                    resolvedStyle === 'compact'
                       ? 'space-y-3'
-                      : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5'
+                      : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5'
                   }
                 >
                   {comp.nominees.map((nom, idx) => {
                     const thumb = normalizeImageUrl(nom.work.thumbnail_url);
                     const hasThumb = Boolean(thumb && isSafeUrl(thumb));
+                    const workDetailPath = getWorkDetailPath(nom.work);
                     const pct =
                       comp.total_votes > 0
                         ? Math.round((nom.votes / comp.total_votes) * 100)
                         : 0;
                     const isPicked = userVotedWorkId === nom.work.id;
-                    const isTopRank = styleMode === 'podium' && idx === 0 && nom.votes > 0;
+                    const showPodiumBadge =
+                      resolvedStyle === 'podium' || resolvedStyle === 'royal-gold';
+                    const isTopRank = showPodiumBadge && idx === 0 && nom.votes > 0;
 
-                    if (styleMode === 'compact') {
+                    if (resolvedStyle === 'compact') {
                       return (
                         <div
                           key={nom.work.id}
                           className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
                             isPicked
-                              ? 'border-blue-400 bg-blue-50/40'
-                              : 'border-slate-200 bg-slate-50/50'
+                              ? 'border-blue-400 bg-blue-50/90'
+                              : 'border-slate-200 bg-white/95'
                           }`}
                         >
                           <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -290,7 +456,7 @@ export function CompetitionsSection({
                             <div className="min-w-0 flex-1">
                               <button
                                 type="button"
-                                onClick={() => navigate(`/work/${nom.work.id}`)}
+                                onClick={() => navigate(workDetailPath)}
                                 className="font-bold text-sm text-slate-900 hover:text-[#1E40AF] hover:underline truncate block text-right cursor-pointer"
                               >
                                 {nom.work.title}
@@ -307,7 +473,7 @@ export function CompetitionsSection({
                                 {nom.votes} صوت ({pct}%)
                               </span>
                             )}
-                            {allowVoting && comp.status === 'active' && (
+                            {allowVoting && effectiveStatus === 'active' && (
                               <button
                                 type="button"
                                 disabled={!canVoteNow || votingKey === `${comp.id}:${nom.work.id}`}
@@ -334,15 +500,17 @@ export function CompetitionsSection({
                         key={nom.work.id}
                         className={`rounded-2xl border overflow-hidden flex flex-col justify-between transition-all ${
                           isTopRank
-                            ? 'border-amber-300 bg-amber-50/30 shadow-sm'
+                            ? 'border-amber-300 bg-amber-50/95 shadow-sm'
                             : isPicked
-                              ? 'border-blue-400 bg-blue-50/30'
-                              : 'border-slate-200 bg-white'
+                              ? 'border-blue-400 bg-blue-50/95'
+                              : resolvedStyle === 'glass-modern'
+                                ? 'border-slate-200/80 bg-white/90 backdrop-blur-xs shadow-xs'
+                                : 'border-slate-200 bg-white'
                         }`}
                       >
                         <div>
                           <div
-                            onClick={() => navigate(`/work/${nom.work.id}`)}
+                            onClick={() => navigate(workDetailPath)}
                             className="relative aspect-[16/10] bg-slate-100 overflow-hidden cursor-pointer"
                           >
                             {hasThumb ? (
@@ -357,7 +525,7 @@ export function CompetitionsSection({
                                 <Medal className="w-10 h-10" />
                               </div>
                             )}
-                            {styleMode === 'podium' && (
+                            {showPodiumBadge && (
                               <span
                                 className={`absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold shadow-xs ${
                                   idx === 0
@@ -378,7 +546,7 @@ export function CompetitionsSection({
                           <div className="p-4 space-y-2">
                             <button
                               type="button"
-                              onClick={() => navigate(`/work/${nom.work.id}`)}
+                              onClick={() => navigate(workDetailPath)}
                               className="font-bold text-sm sm:text-base text-slate-900 hover:text-[#1E40AF] hover:underline text-right line-clamp-2 cursor-pointer"
                             >
                               {nom.work.title}
@@ -408,7 +576,9 @@ export function CompetitionsSection({
                                   <div
                                     style={{ width: `${pct}%` }}
                                     className={`h-full rounded-full transition-all duration-500 ${
-                                      isTopRank ? 'bg-amber-500' : 'bg-[#1E40AF]'
+                                      isTopRank || resolvedStyle === 'royal-gold'
+                                        ? 'bg-amber-500'
+                                        : 'bg-[#1E40AF]'
                                     }`}
                                   />
                                 </div>
@@ -418,7 +588,7 @@ export function CompetitionsSection({
                         </div>
 
                         <div className="px-4 pb-4 pt-2 flex items-center gap-2">
-                          {allowVoting && comp.status === 'active' && (
+                          {allowVoting && effectiveStatus === 'active' && (
                             <button
                               type="button"
                               disabled={!canVoteNow || votingKey === `${comp.id}:${nom.work.id}`}
@@ -445,7 +615,7 @@ export function CompetitionsSection({
                           )}
                           <button
                             type="button"
-                            onClick={() => navigate(`/work/${nom.work.id}`)}
+                            onClick={() => navigate(workDetailPath)}
                             className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                           >
                             مشاهدة

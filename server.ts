@@ -37,11 +37,17 @@ import {
   verifyPasswordHash,
 } from './server/security.ts';
 import type { AdminRequest } from './server/security.ts';
-import { isSafeUrl, normalizeImageUrl, parseMediaUrlClient } from './src/lib/mediaUtils.ts';
+import {
+  isSafeUrl,
+  normalizeImageUrl,
+  parseMediaUrlClient,
+  sanitizeCustomUrlSlug,
+} from './src/lib/mediaUtils.ts';
 import {
   isValidMultiUrlInput,
   parseMultiUrlInput,
   resolveMultiAudioSourceEntries,
+  resolveSeriesMediaEntries,
 } from './src/lib/gdriveFolder.ts';
 import {
   ALL_ADMIN_PERMISSIONS,
@@ -69,6 +75,7 @@ import {
   VALID_RADIO_SCHEDULE_PLACEMENTS,
   VALID_RADIO_SCHEDULE_STYLES,
   VALID_RADIO_THEMES,
+  VALID_SERIES_NAV_POSITIONS,
   VALID_SERIES_PLACEMENTS,
   VALID_SERIES_STYLES,
   VALID_SOCIAL_ICONS,
@@ -81,6 +88,7 @@ import {
   parseEventsCalendarJson,
   parseRadioScheduleJson,
   parseSeriesItemsJson,
+  resolveEffectiveCompetitionStatus,
 } from './src/lib/settingsDefaults.ts';
 import {
   assemblePublicRadioTracks,
@@ -589,26 +597,14 @@ app.get('/api/public/works', (req, res) => {
   res.json({ items });
 });
 
-app.get('/api/public/works/:id', (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'معرف الإنتاج غير صالح.' });
-    return;
-  }
+function buildPublicWorkDetailPayload(item: WorkItem) {
   const settings = getSettings();
   const vis = buildPublicWorkVisibilitySql('w.');
-  const items = queryWorksWithJoins(
-    `WHERE w.id = ? AND ${vis.sql} AND w.embed_status != 'blocked'`,
-    [id, ...vis.params],
-    'w.id DESC',
-    1
-  );
-  if (!items.length) {
-    res.status(404).json({ error: 'الإنتاج المطلوب غير متاح.' });
-    return;
-  }
-  const item = items[0];
-  const relIds = [item.category_id, ...(item.subcategory_id ? [item.subcategory_id] : []), ...item.extra_category_ids];
+  const relIds = [
+    item.category_id,
+    ...(item.subcategory_id ? [item.subcategory_id] : []),
+    ...item.extra_category_ids,
+  ];
   const relFilter = buildCategoryFilterSql(relIds);
   const related = queryWorksWithJoins(
     `WHERE w.id != ? AND ${vis.sql} AND w.embed_status != 'blocked' AND ${relFilter.sql}`,
@@ -649,7 +645,88 @@ app.get('/api/public/works/:id', (req, res) => {
     ? parseClubsListJson(settings.clubs_list_json).filter((c) => c.enabled && doesWorkMatchClub(item, c))
     : [];
 
-  res.json({ item, related, comments, seriesInfo, seriesWorks, matchingClubs });
+  return { item, related, comments, seriesInfo, seriesWorks, matchingClubs };
+}
+
+function resolvePublicWorkMatch(params: {
+  idParam?: string;
+  typeParam?: string;
+  pathParam?: string;
+}): WorkItem | null {
+  const vis = buildPublicWorkVisibilitySql('w.');
+  const rawType = typeof params.typeParam === 'string' ? params.typeParam.trim() : '';
+  const validType = VALID_CONTENT_TYPES.includes(rawType as ContentType) ? rawType : '';
+  const cleanSlugPath = sanitizeCustomUrlSlug(params.pathParam || '');
+
+  // 1) Exact match by custom url_slug (e.g. "128/nature" or "2/jeux")
+  if (cleanSlugPath) {
+    const exactBySlug = queryWorksWithJoins(
+      `WHERE w.url_slug = ? AND ${vis.sql} AND w.embed_status != 'blocked'`,
+      [cleanSlugPath, ...vis.params],
+      validType ? `CASE WHEN w.content_type = '${validType}' THEN 0 ELSE 1 END, w.id DESC` : 'w.id DESC',
+      1
+    );
+    if (exactBySlug.length > 0) return exactBySlug[0];
+  }
+
+  // 2) Numeric ID from idParam or leading segment of pathParam
+  const idCandidateRaw = params.idParam || (cleanSlugPath ? cleanSlugPath.split('/')[0] : '');
+  const numericId = Number(idCandidateRaw);
+  if (Number.isInteger(numericId) && numericId > 0) {
+    const byId = queryWorksWithJoins(
+      `WHERE w.id = ? AND ${vis.sql} AND w.embed_status != 'blocked'`,
+      [numericId, ...vis.params],
+      'w.id DESC',
+      1
+    );
+    if (byId.length > 0) return byId[0];
+  }
+
+  // 3) Single-segment slug fallback from idParam
+  const fallbackSlug = sanitizeCustomUrlSlug(params.idParam || '');
+  if (fallbackSlug) {
+    const bySlug = queryWorksWithJoins(
+      `WHERE w.url_slug = ? AND ${vis.sql} AND w.embed_status != 'blocked'`,
+      [fallbackSlug, ...vis.params],
+      'w.id DESC',
+      1
+    );
+    if (bySlug.length > 0) return bySlug[0];
+  }
+
+  return null;
+}
+
+app.get('/api/public/works/resolve', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const idParam = typeof req.query.id === 'string' ? req.query.id : '';
+  const typeParam = typeof req.query.type === 'string' ? req.query.type : '';
+  const pathParam = typeof req.query.path === 'string' ? req.query.path : '';
+  if (!idParam && !pathParam) {
+    res.status(400).json({ error: 'معرف الإنتاج غير صالح.' });
+    return;
+  }
+  const item = resolvePublicWorkMatch({ idParam, typeParam, pathParam });
+  if (!item) {
+    res.status(404).json({ error: 'الإنتاج المطلوب غير متاح.' });
+    return;
+  }
+  res.json(buildPublicWorkDetailPayload(item));
+});
+
+app.get('/api/public/works/:id', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const rawIdOrSlug = String(req.params.id || '').trim();
+  if (!rawIdOrSlug) {
+    res.status(400).json({ error: 'معرف الإنتاج غير صالح.' });
+    return;
+  }
+  const item = resolvePublicWorkMatch({ idParam: rawIdOrSlug });
+  if (!item) {
+    res.status(404).json({ error: 'الإنتاج المطلوب غير متاح.' });
+    return;
+  }
+  res.json(buildPublicWorkDetailPayload(item));
 });
 
 app.post('/api/public/works/:id/comments', (req, res) => {
@@ -699,7 +776,7 @@ app.post('/api/public/works/:id/comments', (req, res) => {
   });
 });
 
-app.get('/api/public/series', (_req, res) => {
+app.get('/api/public/series', async (_req, res) => {
   const settings = getSettings();
   if (!isSettingEnabled(settings.series_enabled)) {
     res.json({ enabled: false, items: [] });
@@ -712,10 +789,18 @@ app.get('/api/public/series', (_req, res) => {
     [...vis.params],
     'w.series_order ASC, w.id ASC'
   );
-  const items = seriesList.map((series) => ({
-    ...series,
-    works: allWorks.filter((w) => w.series_id === series.id),
-  }));
+  const items = await Promise.all(
+    seriesList.map(async (series) => {
+      const externalMedia = series.media_url
+        ? await resolveSeriesMediaEntries(series.media_url, series.title || 'مادة').catch(() => [])
+        : [];
+      return {
+        ...series,
+        works: allWorks.filter((w) => w.series_id === series.id),
+        external_media: externalMedia,
+      };
+    })
+  );
   res.json({ enabled: true, items });
 });
 
@@ -792,8 +877,10 @@ app.get('/api/public/competitions', (req, res) => {
       .sort((a, b) => b.votes - a.votes || a.work.id - b.work.id);
 
     const totalVotes = nominees.reduce((sum, n) => sum + n.votes, 0);
+    const effectiveStatus = resolveEffectiveCompetitionStatus(comp);
     return {
       ...comp,
+      effective_status: effectiveStatus,
       total_votes: totalVotes,
       user_voted_work_id: userVotes.get(comp.id) ?? null,
       nominees,
@@ -825,7 +912,8 @@ app.post('/api/public/competitions/:id/vote', (req, res) => {
     res.status(404).json({ error: 'المسابقة غير موجودة أو غير مفعلة.' });
     return;
   }
-  if (comp.status !== 'active') {
+  const effectiveStatus = resolveEffectiveCompetitionStatus(comp);
+  if (effectiveStatus !== 'active') {
     res.status(400).json({ error: 'هذه المسابقة ليست مفتوحة للتصويت حالياً.' });
     return;
   }
@@ -885,8 +973,33 @@ app.post('/api/public/works/:id/like', (req, res) => {
     return;
   }
   const vis = buildPublicWorkVisibilitySql('');
+  const isUnlike = req.body?.action === 'unlike';
+  const result = isUnlike
+    ? db
+        .prepare(
+          `UPDATE work_items SET likes_count = CASE WHEN likes_count > 0 THEN likes_count - 1 ELSE 0 END WHERE id = ? AND ${vis.sql}`
+        )
+        .run(id, ...vis.params)
+    : db
+        .prepare(`UPDATE work_items SET likes_count = likes_count + 1 WHERE id = ? AND ${vis.sql}`)
+        .run(id, ...vis.params);
+  const row = db
+    .prepare('SELECT likes_count FROM work_items WHERE id = ?')
+    .get(id) as { likes_count: number } | undefined;
+  res.json({ ok: result.changes > 0, likes_count: Number(row?.likes_count || 0) });
+});
+
+app.post('/api/public/works/:id/unlike', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'معرف الإنتاج غير صالح.' });
+    return;
+  }
+  const vis = buildPublicWorkVisibilitySql('');
   const result = db
-    .prepare(`UPDATE work_items SET likes_count = likes_count + 1 WHERE id = ? AND ${vis.sql}`)
+    .prepare(
+      `UPDATE work_items SET likes_count = CASE WHEN likes_count > 0 THEN likes_count - 1 ELSE 0 END WHERE id = ? AND ${vis.sql}`
+    )
     .run(id, ...vis.params);
   const row = db
     .prepare('SELECT likes_count FROM work_items WHERE id = ?')
@@ -1746,6 +1859,7 @@ function sanitizeWorkPayload(body: Record<string, unknown>) {
     rawOrder >= 0
       ? Math.floor(rawOrder)
       : 0;
+  const urlSlug = sanitizeCustomUrlSlug(typeof body.url_slug === 'string' ? body.url_slug : '');
 
   return {
     data: {
@@ -1776,6 +1890,7 @@ function sanitizeWorkPayload(body: Record<string, unknown>) {
       embed_status: embedStatus,
       embed_note: embedNote,
       sort_order: sortOrder,
+      url_slug: urlSlug,
     },
   } as const;
 }
@@ -1857,8 +1972,8 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req: Admin
       title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
       content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
       thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
-      status, featured, embed_status, embed_note, sort_order, created_by, approved_by, is_sample
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+      status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
   `);
 
   try {
@@ -1896,6 +2011,7 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req: Admin
         d.embed_status,
         d.embed_note,
         effectiveOrder,
+        d.url_slug,
         actor,
         approvedBy
       );
@@ -1929,6 +2045,15 @@ app.post('/api/admin/works', requireAnyPermission(['manage_works', 'submit_pendi
     return;
   }
   const d = parsed.data;
+  if (d.url_slug) {
+    const dupSlug = db
+      .prepare('SELECT id FROM work_items WHERE url_slug = ? AND content_type = ? LIMIT 1')
+      .get(d.url_slug, d.content_type) as { id: number } | undefined;
+    if (dupSlug) {
+      res.status(400).json({ error: 'مسار الرابط المخصص مستعمل بالفعل في موضوع آخر من نفس النوع. اختر مساراً مختلفاً.' });
+      return;
+    }
+  }
   const assistantOnly = isAssistantTeacherOnly(req);
   const actor = req.adminUsername || 'admin';
   const finalStatus: PublishStatus = assistantOnly ? 'pending_review' : d.status;
@@ -1947,8 +2072,8 @@ app.post('/api/admin/works', requireAnyPermission(['manage_works', 'submit_pendi
         title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
         content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
         thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
-        status, featured, embed_status, embed_note, sort_order, created_by, approved_by, is_sample
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
     `)
     .run(
       d.title,
@@ -1978,6 +2103,7 @@ app.post('/api/admin/works', requireAnyPermission(['manage_works', 'submit_pendi
       d.embed_status,
       d.embed_note,
       effectiveOrder,
+      d.url_slug,
       actor,
       approvedBy
     );
@@ -2023,6 +2149,15 @@ app.put('/api/admin/works/:id', requireAnyPermission(['manage_works', 'submit_pe
     return;
   }
   const d = parsed.data;
+  if (d.url_slug) {
+    const dupSlug = db
+      .prepare('SELECT id FROM work_items WHERE url_slug = ? AND content_type = ? AND id != ? LIMIT 1')
+      .get(d.url_slug, d.content_type, id) as { id: number } | undefined;
+    if (dupSlug) {
+      res.status(400).json({ error: 'مسار الرابط المخصص مستعمل بالفعل في موضوع آخر من نفس النوع. اختر مساراً مختلفاً.' });
+      return;
+    }
+  }
   const finalStatus: PublishStatus = assistantOnly ? 'pending_review' : d.status;
   const finalFeatured = assistantOnly ? 0 : d.featured;
   const finalPublishAt = assistantOnly ? '' : d.publish_at;
@@ -2041,7 +2176,7 @@ app.put('/api/admin/works/:id', requireAnyPermission(['manage_works', 'submit_pe
         content_type = ?, source_method = ?, original_url = ?,
         embed_url = ?, media_mime = ?, intro_audio_url = ?, thumbnail_url = ?, gallery_urls = ?, extra_media = ?,
         category_id = ?, subcategory_id = ?, extra_category_ids = ?, keywords = ?, status = ?, featured = ?,
-        embed_status = ?, embed_note = ?, sort_order = ?, created_by = ?, approved_by = ?, updated_at = datetime('now')
+        embed_status = ?, embed_note = ?, sort_order = ?, url_slug = ?, created_by = ?, approved_by = ?, updated_at = datetime('now')
       WHERE id = ?
     `)
     .run(
@@ -2072,6 +2207,7 @@ app.put('/api/admin/works/:id', requireAnyPermission(['manage_works', 'submit_pe
       d.embed_status,
       d.embed_note,
       d.sort_order,
+      d.url_slug,
       nextCreatedBy,
       nextApprovedBy,
       id
@@ -2691,6 +2827,11 @@ app.put('/api/admin/settings', requirePermission('manage_settings'), (req, res) 
         const lim = Number(trimmed);
         trimmed = Number.isFinite(lim) ? String(Math.max(3, Math.min(50, Math.floor(lim)))) : '20';
       }
+      if (key === 'series_nav_position') {
+        if (!VALID_SERIES_NAV_POSITIONS.includes(trimmed as (typeof VALID_SERIES_NAV_POSITIONS)[number])) {
+          trimmed = 'after_audio';
+        }
+      }
       if (key === 'series_placement') {
         if (!VALID_SERIES_PLACEMENTS.includes(trimmed as (typeof VALID_SERIES_PLACEMENTS)[number])) {
           trimmed = 'home_bottom';
@@ -3157,8 +3298,8 @@ app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req
           title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
           content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
           thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids,
-          keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, created_by, approved_by, is_sample
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, url_slug, created_by, approved_by, is_sample
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const rawWork of incomingWorks) {
         const w = rawWork as Record<string, unknown>;
@@ -3209,6 +3350,7 @@ app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req
           Math.max(0, Number(w.views_count) || 0),
           Math.max(0, Number(w.likes_count) || 0),
           d.sort_order,
+          d.url_slug,
           typeof w.created_by === 'string' ? w.created_by.slice(0, 80) : '',
           typeof w.approved_by === 'string' ? w.approved_by.slice(0, 80) : '',
           w.is_sample ? 1 : 0

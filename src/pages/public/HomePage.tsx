@@ -24,7 +24,7 @@ import { HonorRollSection } from './StudentProfilePage.tsx';
 import { SeriesSection, type SeriesWithWorks } from '../../components/SeriesSection.tsx';
 import { ClubsSection, type ClubWithWorks } from '../../components/ClubsSection.tsx';
 import { CompetitionsSection } from '../../components/CompetitionsSection.tsx';
-import { isSafeUrl, normalizeImageUrl } from '../../lib/mediaUtils.ts';
+import { getWorkDetailPath, isSafeUrl, normalizeImageUrl } from '../../lib/mediaUtils.ts';
 import {
   isSettingEnabled,
   parseAnnouncementMessages,
@@ -319,7 +319,7 @@ export function HomePage() {
       }
       if (pool.length > 0) {
         const picked = pool[Math.floor(Math.random() * pool.length)];
-        navigate(`/work/${picked.id}`);
+        navigate(getWorkDetailPath(picked));
       } else {
         navigate('/works');
       }
@@ -334,7 +334,7 @@ export function HomePage() {
     <div className="space-y-16 md:space-y-20">
       {/* 1. Split Editorial Hero Section */}
       <section style={homeBgStyle} className="bg-white/90 border-b border-slate-200">
-        <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-10 lg:py-14">
+        <div className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-14">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
             {/* Hero Copy */}
             <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
@@ -608,7 +608,7 @@ export function HomePage() {
 
       {/* Top Optional Upcoming Events Countdown & Honor Roll */}
       {showEventsTop && (
-        <section className="max-w-[1240px] mx-auto px-4 sm:px-6 animate-fade-up">
+        <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 animate-fade-up">
           <EventsCountdownSection
             title={eventsTitle}
             events={eventsCalendarItems}
@@ -623,7 +623,7 @@ export function HomePage() {
       )}
 
       {showHonorTop && (
-        <section className="max-w-[1240px] mx-auto px-4 sm:px-6 animate-fade-up">
+        <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 animate-fade-up">
           <HonorRollSection
             title={honorTitle}
             entries={honorEntries}
@@ -636,7 +636,7 @@ export function HomePage() {
 
       {competitionsEnabledOnHome &&
         (competitionsPlacement === 'home_top' || competitionsPlacement === 'both') && (
-          <section className="max-w-[1240px] mx-auto px-4 sm:px-6 animate-fade-up">
+          <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 animate-fade-up">
             <CompetitionsSection
               title={settings.competitions_title || 'المسابقات التفاعلية والتصويت الطلابي'}
               styleMode={(settings.competitions_style as CompetitionsStyle) || 'podium'}
@@ -650,7 +650,7 @@ export function HomePage() {
       {seriesEnabledOnHome &&
         (seriesPlacement === 'home_top' || seriesPlacement === 'both') &&
         seriesEntries.length > 0 && (
-          <section className="max-w-[1240px] mx-auto px-4 sm:px-6 animate-fade-up">
+          <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 animate-fade-up">
             <SeriesSection
               title={settings.series_title || 'السلاسل وقوائم التشغيل التعليمية'}
               items={seriesEntries}
@@ -665,7 +665,7 @@ export function HomePage() {
       {clubsEnabledOnHome &&
         (clubsPlacement === 'home_top' || clubsPlacement === 'both') &&
         clubsEntries.length > 0 && (
-          <section className="max-w-[1240px] mx-auto px-4 sm:px-6 animate-fade-up">
+          <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 animate-fade-up">
             <ClubsSection
               title={settings.clubs_title || 'الأندية التربوية والمواهب المدرسية'}
               clubs={clubsEntries}
@@ -681,7 +681,7 @@ export function HomePage() {
 
       {/* 2. Categories Directory */}
       {isSettingEnabled(settings.show_categories_section) && (
-        <section className="max-w-[1240px] mx-auto px-4 sm:px-6 animate-fade-up">
+        <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 animate-fade-up">
           <div className="flex items-end justify-between gap-4 mb-6">
             <div>
               <div className="text-xs font-medium text-[#1E40AF] mb-1">التصنيفات التربوية</div>
@@ -730,7 +730,7 @@ export function HomePage() {
 
       {/* 3. Latest Published Works */}
       {isSettingEnabled(settings.show_latest_section) && (
-        <section className="max-w-[1240px] mx-auto px-4 sm:px-6">
+        <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-end justify-between gap-4 mb-6">
             <div>
               <div className="text-xs font-medium text-[#1E40AF] mb-1">مضاف حديثاً</div>
@@ -772,7 +772,7 @@ export function HomePage() {
           sections?.mostViewed &&
           sections.mostViewed.length > 0)) && (
         <section className="bg-white border-y border-slate-200 py-14">
-          <div className="max-w-[1240px] mx-auto px-4 sm:px-6 space-y-14">
+          <div className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 space-y-14">
             {isSettingEnabled(settings.show_featured_section) &&
               sections?.featured &&
               sections.featured.length > 0 && (
@@ -836,7 +836,7 @@ export function HomePage() {
       {isSettingEnabled(settings.show_radio_corner) &&
         sections?.radioCorner &&
         sections.radioCorner.length > 0 && (
-          <section className="max-w-[1240px] mx-auto px-4 sm:px-6">
+          <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8">
             <div className="flex items-end justify-between gap-4 mb-6">
               <div className="flex items-center gap-2.5">
                 <Headphones className="w-5 h-5 text-[#1E40AF]" />
@@ -877,7 +877,7 @@ export function HomePage() {
                     </span>
                     <button
                       type="button"
-                      onClick={() => navigate(`/work/${audio.id}`)}
+                      onClick={() => navigate(getWorkDetailPath(audio))}
                       className="text-[#1E40AF] hover:underline cursor-pointer"
                     >
                       عرض التفاصيل الكاملة
@@ -890,7 +890,7 @@ export function HomePage() {
         )}
 
       {/* 6. Art Gallery & Videos & Projects Corners */}
-      <section className="max-w-[1240px] mx-auto px-4 sm:px-6 space-y-16">
+      <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 space-y-16">
         {isSettingEnabled(settings.show_art_corner) &&
           sections?.artCorner &&
           sections.artCorner.length > 0 && (
@@ -978,7 +978,7 @@ export function HomePage() {
 
       {/* Bottom Optional Events & Honor Roll */}
       {showHonorBottom && (
-        <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pb-4 animate-fade-up">
+        <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 pb-4 animate-fade-up">
           <HonorRollSection
             title={honorTitle}
             entries={honorEntries}
@@ -990,7 +990,7 @@ export function HomePage() {
       )}
 
       {showEventsBottom && (
-        <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pb-6 animate-fade-up">
+        <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 pb-6 animate-fade-up">
           <EventsCountdownSection
             title={eventsTitle}
             events={eventsCalendarItems}
@@ -1007,7 +1007,7 @@ export function HomePage() {
       {seriesEnabledOnHome &&
         (seriesPlacement === 'home_bottom' || seriesPlacement === 'both') &&
         seriesEntries.length > 0 && (
-          <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pb-4 animate-fade-up">
+          <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 pb-4 animate-fade-up">
             <SeriesSection
               title={settings.series_title || 'السلاسل وقوائم التشغيل التعليمية'}
               items={seriesEntries}
@@ -1022,7 +1022,7 @@ export function HomePage() {
       {clubsEnabledOnHome &&
         (clubsPlacement === 'home_bottom' || clubsPlacement === 'both') &&
         clubsEntries.length > 0 && (
-          <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pb-4 animate-fade-up">
+          <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 pb-4 animate-fade-up">
             <ClubsSection
               title={settings.clubs_title || 'الأندية التربوية والمواهب المدرسية'}
               clubs={clubsEntries}
@@ -1038,7 +1038,7 @@ export function HomePage() {
 
       {competitionsEnabledOnHome &&
         (competitionsPlacement === 'home_bottom' || competitionsPlacement === 'both') && (
-          <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pb-6 animate-fade-up">
+          <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 pb-6 animate-fade-up">
             <CompetitionsSection
               title={settings.competitions_title || 'المسابقات التفاعلية والتصويت الطلابي'}
               styleMode={(settings.competitions_style as CompetitionsStyle) || 'podium'}

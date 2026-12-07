@@ -204,7 +204,7 @@ export function CatalogPage({ mode }: CatalogPageProps) {
     activeCategoryObj?.description || modeMainCategory?.description || meta.subtitle;
 
   return (
-    <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-10 space-y-8">
+    <div className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
       {/* Page Header */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
