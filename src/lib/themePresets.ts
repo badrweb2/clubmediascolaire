@@ -401,6 +401,11 @@ export function resolveFontFamilyStack(fontKey: string | undefined): {
         sans: "'Amiri', Georgia, serif",
         display: "'Amiri', Georgia, serif",
       };
+    case 'readex':
+      return {
+        sans: "'Readex Pro', 'IBM Plex Sans Arabic', system-ui, sans-serif",
+        display: "'Readex Pro', 'IBM Plex Sans Arabic', system-ui, sans-serif",
+      };
     default:
       return {
         sans: "'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif",

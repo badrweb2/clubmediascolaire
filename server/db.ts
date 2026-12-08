@@ -48,6 +48,7 @@ export function initDatabase(): void {
     CREATE TABLE IF NOT EXISTS work_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       title TEXT NOT NULL,
+      primary_media_title TEXT NOT NULL DEFAULT '',
       description TEXT NOT NULL DEFAULT '',
       student_name TEXT NOT NULL DEFAULT '',
       student_avatar_url TEXT NOT NULL DEFAULT '',
@@ -218,6 +219,9 @@ function ensureWorkSortOrderColumn(): void {
   }
   if (!cols.some((c) => c.name === 'student_avatar_url')) {
     db.exec(`ALTER TABLE work_items ADD COLUMN student_avatar_url TEXT NOT NULL DEFAULT '';`);
+  }
+  if (!cols.some((c) => c.name === 'primary_media_title')) {
+    db.exec(`ALTER TABLE work_items ADD COLUMN primary_media_title TEXT NOT NULL DEFAULT '';`);
   }
   const flag = db
     .prepare(`SELECT value FROM platform_settings WHERE key = '_internal_work_sort_order_migrated'`)
@@ -814,6 +818,7 @@ export function mapWorkRow(row: Record<string, unknown>): WorkItem {
   return {
     id: Number(row.id),
     title: String(row.title || ''),
+    primary_media_title: String(row.primary_media_title || ''),
     description: String(row.description || ''),
     student_name: String(row.student_name || ''),
     student_avatar_url: String(row.student_avatar_url || ''),

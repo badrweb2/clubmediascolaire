@@ -17,14 +17,19 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { WorkCard } from '../../components/WorkCard.tsx';
-import { AudioRadioPlayer } from '../../components/MediaPlayer.tsx';
+import { AudioRadioPlayer, MediaPlayer } from '../../components/MediaPlayer.tsx';
 import { FloatingRadioPlayer } from '../../components/FloatingRadioPlayer.tsx';
 import { EventsCountdownSection } from '../../components/EventsCountdownSection.tsx';
 import { HonorRollSection } from './StudentProfilePage.tsx';
 import { SeriesSection, type SeriesWithWorks } from '../../components/SeriesSection.tsx';
 import { ClubsSection, type ClubWithWorks } from '../../components/ClubsSection.tsx';
 import { CompetitionsSection } from '../../components/CompetitionsSection.tsx';
-import { getWorkDetailPath, isSafeUrl, normalizeImageUrl } from '../../lib/mediaUtils.ts';
+import {
+  getWorkDetailPath,
+  isSafeUrl,
+  normalizeImageUrl,
+  parseMediaUrlClient,
+} from '../../lib/mediaUtils.ts';
 import {
   isSettingEnabled,
   parseAnnouncementMessages,
@@ -281,6 +286,70 @@ export function HomePage() {
   const showSecondaryBtn = isSettingEnabled(settings.hero_secondary_btn_enabled);
   const showRandomBtn = settings.hero_random_btn_enabled === '1';
   const [pickingRandom, setPickingRandom] = useState(false);
+
+  const promoVideoEnabled = settings.home_promo_video_enabled === '1';
+  const rawPromoVideoUrl = (settings.home_promo_video_url || '').trim();
+  const promoVideoPlacement = settings.home_promo_video_placement || 'below_hero';
+  const promoVideoTitle = (settings.home_promo_video_title || '').trim() || 'فيديو إشهاري تعريفي بالمنصة';
+  const promoVideoSubtitle = (settings.home_promo_video_subtitle || '').trim();
+  const parsedPromoVideo = useMemo(() => {
+    if (!promoVideoEnabled || !rawPromoVideoUrl || !isSafeUrl(rawPromoVideoUrl)) return null;
+    const parsed = parseMediaUrlClient(rawPromoVideoUrl, 'direct', 'video');
+    if (parsed.valid) {
+      return {
+        url: rawPromoVideoUrl,
+        embedUrl: parsed.embedUrl,
+        sourceMethod: parsed.sourceMethod,
+      };
+    }
+    return {
+      url: rawPromoVideoUrl,
+      embedUrl: rawPromoVideoUrl,
+      sourceMethod: 'direct' as const,
+    };
+  }, [promoVideoEnabled, rawPromoVideoUrl]);
+
+  const renderPromoVideoBlock = () => {
+    if (!parsedPromoVideo) return null;
+    return (
+      <section className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 animate-fade-up">
+        <div
+          style={cardBgStyle}
+          className={`bg-white border border-slate-200 ${radiusClass} p-5 sm:p-7 shadow-xs space-y-4`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span
+                style={{ backgroundColor: `${accentColor}15`, color: accentColor }}
+                className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+              >
+                <Play className="w-5 h-5 fill-current" />
+              </span>
+              <div>
+                <h2 className="font-display text-lg sm:text-2xl font-bold text-slate-900">
+                  {promoVideoTitle}
+                </h2>
+                {promoVideoSubtitle && (
+                  <p className="text-xs sm:text-sm text-slate-600 mt-0.5">{promoVideoSubtitle}</p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="max-w-5xl mx-auto">
+            <MediaPlayer
+              title={promoVideoTitle}
+              contentType="video"
+              sourceMethod={parsedPromoVideo.sourceMethod}
+              embedUrl={parsedPromoVideo.embedUrl}
+              originalUrl={parsedPromoVideo.url}
+              compact
+            />
+          </div>
+        </div>
+      </section>
+    );
+  };
 
   const handleRandomWorkClick = async () => {
     if (pickingRandom) return;
@@ -603,8 +672,38 @@ export function HomePage() {
               </div>
             </div>
           )}
+          {parsedPromoVideo && promoVideoPlacement === 'above_hero_media' && (
+            <div className="mt-8">
+              <div
+                style={cardBgStyle}
+                className={`bg-white/95 border border-slate-200 ${radiusClass} p-4 sm:p-6 shadow-xs space-y-3`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Play className="w-4 h-4 text-[#1E40AF] shrink-0" />
+                  <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
+                    {promoVideoTitle}
+                  </h2>
+                </div>
+                {promoVideoSubtitle && (
+                  <p className="text-xs text-slate-600">{promoVideoSubtitle}</p>
+                )}
+                <div className="max-w-4xl mx-auto">
+                  <MediaPlayer
+                    title={promoVideoTitle}
+                    contentType="video"
+                    sourceMethod={parsedPromoVideo.sourceMethod}
+                    embedUrl={parsedPromoVideo.embedUrl}
+                    originalUrl={parsedPromoVideo.url}
+                    compact
+                  />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </section>
+
+      {parsedPromoVideo && promoVideoPlacement === 'below_hero' && renderPromoVideoBlock()}
 
       {/* Top Optional Upcoming Events Countdown & Honor Roll */}
       {showEventsTop && (
@@ -1048,6 +1147,10 @@ export function HomePage() {
             />
           </section>
         )}
+
+      {parsedPromoVideo && promoVideoPlacement === 'home_bottom' && (
+        <div className="pb-6">{renderPromoVideoBlock()}</div>
+      )}
     </div>
   );
 }

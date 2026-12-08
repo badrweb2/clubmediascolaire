@@ -75,52 +75,54 @@ function formatArabicDateTime(iso?: string): string {
   }
 }
 
-function formatArabicTimeUnit(
-  value: number,
-  singular: string,
-  dual: string,
-  pluralFew: string,
-  accusativeSingular: string
-): string {
-  const n = Math.max(0, Math.floor(value));
-  if (n === 0) return `0 ${singular}`;
-  if (n === 1) return `1 ${singular}`;
-  if (n === 2) return `2 ${dual}`;
-  const mod100 = n % 100;
-  if (mod100 >= 3 && mod100 <= 10) return `${n} ${pluralFew}`;
-  return `${n} ${accusativeSingular}`;
+interface CompetitionCountdownParts {
+  label: string;
+  expired: boolean;
+  days: number;
+  hours: number;
+  minutes: number;
+  seconds: number;
 }
 
-function formatDuration(diffMs: number, prefix: string): string {
-  const days = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-  const hours = Math.floor((diffMs / (1000 * 60 * 60)) % 24);
-  const mins = Math.floor((diffMs / (1000 * 60)) % 60);
-  const daysText = formatArabicTimeUnit(days, 'يوم', 'يومان', 'أيام', 'يوماً');
-  const hoursText = formatArabicTimeUnit(hours, 'ساعة', 'ساعتان', 'ساعات', 'ساعة');
-  const minsText = formatArabicTimeUnit(mins, 'دقيقة', 'دقيقتان', 'دقائق', 'دقيقة');
-  return `${prefix}: ${daysText} • ${hoursText} • ${minsText}`;
-}
-
-function formatCompetitionCountdown(
+function getCompetitionCountdownParts(
   comp: CompetitionPublicView,
   effectiveStatus: 'upcoming' | 'active' | 'ended',
   nowMs: number
-): string {
-  if (effectiveStatus === 'upcoming' && comp.start_date_iso) {
-    const startMs = new Date(comp.start_date_iso).getTime();
-    if (Number.isFinite(startMs) && startMs > nowMs) {
-      return formatDuration(startMs - nowMs, 'يبدأ التصويت بعد');
-    }
-  }
+): CompetitionCountdownParts | null {
   if (effectiveStatus === 'ended') {
-    return 'انتهت فترة التصويت';
+    return { label: 'انتهت فترة التصويت', expired: true, days: 0, hours: 0, minutes: 0, seconds: 0 };
   }
-  if (!comp.end_date_iso) return '';
-  const endMs = new Date(comp.end_date_iso).getTime();
-  if (!Number.isFinite(endMs)) return '';
-  const diff = endMs - nowMs;
-  if (diff <= 0) return 'انتهت فترة التصويت';
-  return formatDuration(diff, 'ينتهي التصويت بعد');
+  const targetIso =
+    effectiveStatus === 'upcoming' && comp.start_date_iso
+      ? comp.start_date_iso
+      : comp.end_date_iso;
+  if (!targetIso) return null;
+  const targetMs = new Date(targetIso).getTime();
+  if (!Number.isFinite(targetMs)) return null;
+  const diff = targetMs - nowMs;
+  if (diff <= 0) {
+    return {
+      label: effectiveStatus === 'upcoming' ? 'انطلق التصويت الآن!' : 'انتهت فترة التصويت',
+      expired: true,
+      days: 0,
+      hours: 0,
+      minutes: 0,
+      seconds: 0,
+    };
+  }
+  const totalSec = Math.floor(diff / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  return {
+    label: effectiveStatus === 'upcoming' ? 'العد التنازلي لانطلاق التصويت' : 'العد التنازلي لانتهاء التصويت',
+    expired: false,
+    days,
+    hours,
+    minutes,
+    seconds,
+  };
 }
 
 interface CompetitionsSectionProps {
@@ -155,7 +157,7 @@ export function CompetitionsSection({
   const showStudentName = isSettingEnabled(settings.privacy_show_student_name);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -340,9 +342,9 @@ export function CompetitionsSection({
           const canVoteNow =
             allowVoting && effectiveStatus === 'active' && userVotedWorkId === null;
           const shouldShowCountdown = showCountdown && comp.show_countdown !== false;
-          const countdownText = shouldShowCountdown
-            ? formatCompetitionCountdown(comp, effectiveStatus, nowMs)
-            : '';
+          const countdownParts = shouldShowCountdown
+            ? getCompetitionCountdownParts(comp, effectiveStatus, nowMs)
+            : null;
 
           const wrapperClass =
             resolvedStyle === 'royal-gold' && !hasCustomBg
@@ -354,7 +356,7 @@ export function CompetitionsSection({
           return (
             <div key={comp.id} style={compCardStyle} className={wrapperClass}>
               <div
-                className={`flex flex-col md:flex-row md:items-start justify-between gap-4 border-b border-slate-200/70 pb-4 ${
+                className={`flex flex-col lg:flex-row lg:items-start justify-between gap-4 border-b border-slate-200/70 pb-4 ${
                   hasCustomBg ? 'bg-white/85 backdrop-blur-xs rounded-2xl p-4 sm:p-5 border border-white/60' : ''
                 }`}
               >
@@ -376,12 +378,6 @@ export function CompetitionsSection({
                             ? 'قريباً'
                             : 'مكتملة')}
                     </span>
-                    {countdownText && (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full">
-                        <Clock className="w-3.5 h-3.5" />
-                        <span>{countdownText}</span>
-                      </span>
-                    )}
                     {!standaloneMode && (
                       <button
                         type="button"
@@ -417,7 +413,51 @@ export function CompetitionsSection({
                   )}
                 </div>
 
-                {showResults && (
+                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                  {countdownParts && (
+                    <div className="space-y-1.5">
+                      {countdownParts.expired ? (
+                        <div className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700">
+                          <Clock className="w-3.5 h-3.5" />
+                          <span>{countdownParts.label}</span>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5 text-amber-600" />
+                            <span>{countdownParts.label}</span>
+                          </div>
+                          <div className="grid grid-cols-4 gap-1.5 sm:gap-2" dir="ltr">
+                            {[
+                              { value: countdownParts.days, label: 'يوم' },
+                              { value: countdownParts.hours, label: 'ساعة' },
+                              { value: countdownParts.minutes, label: 'دقيقة' },
+                              { value: countdownParts.seconds, label: 'ثانية' },
+                            ].map((u) => (
+                              <div
+                                key={u.label}
+                                data-preserve-color="true"
+                                className={`rounded-xl px-2.5 py-2 sm:px-3 sm:py-2 text-center border min-w-[54px] sm:min-w-[62px] ${
+                                  resolvedStyle === 'royal-gold'
+                                    ? 'bg-amber-900 text-white border-amber-700'
+                                    : 'bg-slate-900 text-white border-slate-700'
+                                }`}
+                              >
+                                <div className="text-base sm:text-xl font-extrabold tabular-nums leading-none">
+                                  {String(u.value).padStart(2, '0')}
+                                </div>
+                                <div className="mt-1 text-[10px] sm:text-[11px] font-medium text-amber-200">
+                                  {u.label}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {showResults && (
                   <div className="text-right md:text-left shrink-0 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5">
                     <div className="text-[11px] text-slate-500">مجموع الأصوات</div>
                     <div className="font-display text-xl font-extrabold text-[#1E40AF] tabular-nums">
@@ -425,6 +465,7 @@ export function CompetitionsSection({
                     </div>
                   </div>
                 )}
+                </div>
               </div>
 
               {feedbackByComp[comp.id] && (

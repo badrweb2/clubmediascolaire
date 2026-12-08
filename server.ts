@@ -65,7 +65,12 @@ import {
   VALID_EVENTS_FONT_SIZES,
   VALID_EVENTS_PLACEMENTS,
   VALID_EVENTS_STYLES,
+  VALID_FONT_FAMILIES,
+  VALID_FONT_SIZE_SCALES,
   VALID_GALLERY_LAYOUT_MODES,
+  VALID_HEADING_FONT_FAMILIES,
+  VALID_HEADING_WEIGHTS,
+  VALID_HOME_PROMO_VIDEO_PLACEMENTS,
   VALID_HOME_SECTION_LIMITS,
   VALID_HONOR_ROLL_PLACEMENTS,
   VALID_HONOR_ROLL_STYLES,
@@ -83,6 +88,7 @@ import {
   doesWorkMatchClub,
   isSafeSocialUrl,
   isSettingEnabled,
+  isValidHexColor,
   parseClubsListJson,
   parseCompetitionsJson,
   parseEventsCalendarJson,
@@ -1722,6 +1728,8 @@ app.post('/api/admin/inspect-link', requireAnyPermission(['manage_works', 'submi
 
 function sanitizeWorkPayload(body: Record<string, unknown>) {
   const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const primaryMediaTitle =
+    typeof body.primary_media_title === 'string' ? body.primary_media_title.trim().slice(0, 160) : '';
   const description = typeof body.description === 'string' ? body.description.trim() : '';
   const studentName = typeof body.student_name === 'string' ? body.student_name.trim() : '';
   const rawStudentAvatar = typeof body.student_avatar_url === 'string' ? body.student_avatar_url.trim() : '';
@@ -1870,6 +1878,7 @@ function sanitizeWorkPayload(body: Record<string, unknown>) {
   return {
     data: {
       title,
+      primary_media_title: primaryMediaTitle,
       description,
       student_name: studentName,
       student_avatar_url: studentAvatarUrl,
@@ -1976,11 +1985,11 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req: Admin
 
   const insertStmt = db.prepare(`
     INSERT INTO work_items (
-      title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+      title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
       content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
       thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
       status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
   `);
 
   try {
@@ -1992,6 +2001,7 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req: Admin
       const approvedBy = d.status === 'published' || d.status === 'scheduled' ? actor : '';
       insertStmt.run(
         d.title,
+        d.primary_media_title,
         d.description,
         d.student_name,
         d.student_avatar_url,
@@ -2077,14 +2087,15 @@ app.post('/api/admin/works', requireAnyPermission(['manage_works', 'submit_pendi
   const result = db
     .prepare(`
       INSERT INTO work_items (
-        title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+        title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
         content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
         thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
         status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
     `)
     .run(
       d.title,
+      d.primary_media_title,
       d.description,
       d.student_name,
       d.student_avatar_url,
@@ -2180,7 +2191,7 @@ app.put('/api/admin/works/:id', requireAnyPermission(['manage_works', 'submit_pe
 
   db.prepare(`
       UPDATE work_items SET
-        title = ?, description = ?, student_name = ?, student_avatar_url = ?, grade_level = ?, class_section = ?,
+        title = ?, primary_media_title = ?, description = ?, student_name = ?, student_avatar_url = ?, grade_level = ?, class_section = ?,
         publish_date = ?, publish_at = ?, series_id = ?, series_order = ?,
         content_type = ?, source_method = ?, original_url = ?,
         embed_url = ?, media_mime = ?, intro_audio_url = ?, thumbnail_url = ?, gallery_urls = ?, extra_media = ?,
@@ -2190,6 +2201,7 @@ app.put('/api/admin/works/:id', requireAnyPermission(['manage_works', 'submit_pe
     `)
     .run(
       d.title,
+      d.primary_media_title,
       d.description,
       d.student_name,
       d.student_avatar_url,
@@ -2881,6 +2893,56 @@ app.put('/api/admin/settings', requirePermission('manage_settings'), (req, res) 
       if (key === 'competitions_json') {
         trimmed = JSON.stringify(parseCompetitionsJson(trimmed || '[]'));
       }
+      if (key === 'font_family') {
+        if (!VALID_FONT_FAMILIES.includes(trimmed as (typeof VALID_FONT_FAMILIES)[number])) {
+          trimmed = 'ibm';
+        }
+      }
+      if (key === 'heading_font_family') {
+        if (!VALID_HEADING_FONT_FAMILIES.includes(trimmed as (typeof VALID_HEADING_FONT_FAMILIES)[number])) {
+          trimmed = 'inherit';
+        }
+      }
+      if (key === 'font_size_scale') {
+        if (!VALID_FONT_SIZE_SCALES.includes(trimmed as (typeof VALID_FONT_SIZE_SCALES)[number])) {
+          trimmed = 'normal';
+        }
+      }
+      if (key === 'heading_weight') {
+        if (!VALID_HEADING_WEIGHTS.includes(trimmed as (typeof VALID_HEADING_WEIGHTS)[number])) {
+          trimmed = '700';
+        }
+      }
+      if ((key === 'text_color' || key === 'muted_text_color' || key === 'heading_color') && trimmed) {
+        if (!isValidHexColor(trimmed)) {
+          res.status(400).json({ error: 'صيغة اللون المدخل غير صالحة (استخدم صيغة HEX مثل #0F172A).' });
+          return;
+        }
+      }
+      if (key === 'home_promo_video_enabled') {
+        trimmed = trimmed === '1' ? '1' : '0';
+      }
+      if (key === 'home_promo_video_url' && trimmed) {
+        if (!isSafeUrl(trimmed)) {
+          res.status(400).json({ error: 'رابط الفيديو الإشهاري غير صالح (يجب أن يبدأ بـ https:// أو http://).' });
+          return;
+        }
+      }
+      if (key === 'home_promo_video_placement') {
+        if (
+          !VALID_HOME_PROMO_VIDEO_PLACEMENTS.includes(
+            trimmed as (typeof VALID_HOME_PROMO_VIDEO_PLACEMENTS)[number]
+          )
+        ) {
+          trimmed = 'below_hero';
+        }
+      }
+      if (key === 'home_promo_video_title') {
+        trimmed = trimmed.slice(0, 140);
+      }
+      if (key === 'home_promo_video_subtitle') {
+        trimmed = trimmed.slice(0, 300);
+      }
       if (key === 'audit_log_limit') {
         const lim = Number(trimmed);
         trimmed = Number.isFinite(lim) ? String(Math.max(10, Math.min(100, Math.floor(lim)))) : '25';
@@ -3305,11 +3367,11 @@ app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req
       db.prepare('DELETE FROM work_items').run();
       const insertWork = db.prepare(`
         INSERT INTO work_items (
-          title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+          title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
           content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
           thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids,
           keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, url_slug, created_by, approved_by, is_sample
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const rawWork of incomingWorks) {
         const w = rawWork as Record<string, unknown>;
@@ -3332,6 +3394,7 @@ app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req
         const d = sanitized.data;
         const wr = insertWork.run(
           d.title,
+          d.primary_media_title,
           d.description,
           d.student_name,
           d.student_avatar_url,

@@ -179,17 +179,80 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const stack = resolveFontFamilyStack(settings.font_family);
+    const headingKey =
+      settings.heading_font_family && settings.heading_font_family !== 'inherit'
+        ? settings.heading_font_family
+        : settings.font_family;
+    const headingStack = resolveFontFamilyStack(headingKey);
     document.documentElement.style.setProperty('--font-sans', stack.sans);
-    document.documentElement.style.setProperty('--font-display', stack.display);
+    document.documentElement.style.setProperty('--font-display', headingStack.display);
     document.documentElement.style.setProperty('--default-font-family', stack.sans);
     document.body.style.fontFamily = stack.sans;
-  }, [settings.font_family]);
+  }, [settings.font_family, settings.heading_font_family]);
 
   useEffect(() => {
     const scale = settings.font_size_scale;
     document.documentElement.style.fontSize =
-      scale === 'compact' ? '15px' : scale === 'large' ? '17.5px' : '16px';
+      scale === 'compact'
+        ? '15px'
+        : scale === 'large'
+          ? '17.5px'
+          : scale === 'xlarge'
+            ? '19px'
+            : '16px';
   }, [settings.font_size_scale]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const isHex = (v: string | undefined) => /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test((v || '').trim());
+
+    const textColor = isHex(settings.text_color) ? settings.text_color.trim() : '';
+    const mutedColor = isHex(settings.muted_text_color) ? settings.muted_text_color.trim() : '';
+    const headingColor = isHex(settings.heading_color) ? settings.heading_color.trim() : '';
+    const headingWeight =
+      settings.heading_weight === '600' ||
+      settings.heading_weight === '700' ||
+      settings.heading_weight === '800'
+        ? settings.heading_weight
+        : '700';
+
+    if (textColor) {
+      root.style.setProperty('--platform-text-color', textColor);
+      root.setAttribute('data-custom-text', '1');
+    } else {
+      root.style.removeProperty('--platform-text-color');
+      root.removeAttribute('data-custom-text');
+    }
+
+    if (mutedColor) {
+      root.style.setProperty('--platform-muted-color', mutedColor);
+      root.setAttribute('data-custom-muted', '1');
+    } else {
+      root.style.removeProperty('--platform-muted-color');
+      root.removeAttribute('data-custom-muted');
+    }
+
+    if (headingColor) {
+      root.style.setProperty('--platform-heading-color', headingColor);
+      root.setAttribute('data-custom-heading', '1');
+    } else {
+      root.style.removeProperty('--platform-heading-color');
+      root.removeAttribute('data-custom-heading');
+    }
+
+    if (headingWeight !== '700') {
+      root.style.setProperty('--platform-heading-weight', headingWeight);
+      root.setAttribute('data-custom-heading-weight', '1');
+    } else {
+      root.style.removeProperty('--platform-heading-weight');
+      root.removeAttribute('data-custom-heading-weight');
+    }
+  }, [
+    settings.text_color,
+    settings.muted_text_color,
+    settings.heading_color,
+    settings.heading_weight,
+  ]);
 
   useEffect(() => {
     const animationsEnabled = isSettingEnabled(settings.enable_animations);

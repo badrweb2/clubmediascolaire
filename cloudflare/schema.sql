@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS categories (
 CREATE TABLE IF NOT EXISTS work_items (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,
+  primary_media_title TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '',
   student_name TEXT NOT NULL DEFAULT '',
   student_avatar_url TEXT NOT NULL DEFAULT '',

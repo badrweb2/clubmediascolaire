@@ -297,6 +297,7 @@ export function RadioStationPage() {
   return (
     <div
       dir="rtl"
+      data-preserve-color={settings.radio_theme !== 'glass-modern' ? 'true' : undefined}
       className={`min-h-screen w-full flex flex-col justify-between p-5 sm:p-8 lg:p-12 ${theme.studioHero} border-0 shadow-none`}
     >
       <div className="flex-1 w-full flex flex-col justify-between gap-6 sm:gap-8">
@@ -538,22 +539,34 @@ export function RadioStationPage() {
               </div>
             )}
 
-            {/* Controls Row + Speed & Sleep Timer */}
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={togglePlay}
-                  className={`inline-flex items-center gap-2.5 px-7 py-3.5 rounded-2xl text-sm sm:text-base font-bold transition-transform active:scale-95 cursor-pointer ${theme.primaryPlayBtn}`}
-                >
-                  {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
-                  <span>{playing ? 'إيقاف مؤقت' : 'تشغيل الإذاعة الآن'}</span>
-                </button>
+            {/* Centered Large Animated Main Radio Play Button + Secondary Studio Controls */}
+            <div className="space-y-5 pt-1">
+              <div className="flex flex-col items-center justify-center py-2">
+                <div className="relative inline-flex items-center justify-center">
+                  <span
+                    aria-hidden="true"
+                    className={`absolute -inset-2 rounded-full opacity-40 pointer-events-none ${
+                      playing ? 'bg-blue-400 animate-ping' : 'bg-blue-400/50 animate-pulse'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={togglePlay}
+                    className={`relative z-10 inline-flex items-center justify-center gap-3.5 px-10 py-4 sm:px-14 sm:py-5 rounded-full text-lg sm:text-xl font-extrabold shadow-2xl transition-all duration-300 hover:scale-105 active:scale-95 cursor-pointer animate-radio-hero-play ${theme.primaryPlayBtn}`}
+                  >
+                    {playing ? (
+                      <Pause className="w-6 h-6 sm:w-7 sm:h-7" />
+                    ) : (
+                      <Play className="w-6 h-6 sm:w-7 sm:h-7 fill-current" />
+                    )}
+                    <span>{playing ? 'إيقاف مؤقت' : 'تشغيل الإذاعة الآن'}</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center justify-center gap-3">
                 {showSpeedControl && mode === 'archive' && (
-                  <div className="inline-flex items-center gap-1.5 rounded-xl bg-black/15 border border-current/15 px-2.5 py-1.5">
+                  <div className="inline-flex items-center gap-1.5 rounded-xl bg-black/15 border border-current/15 px-3 py-2">
                     <Gauge className="w-3.5 h-3.5 opacity-80" />
                     <select
                       value={playbackRate}
@@ -571,7 +584,7 @@ export function RadioStationPage() {
                 )}
 
                 {showSleepTimer && (
-                  <div className="inline-flex items-center gap-1.5 rounded-xl bg-black/15 border border-current/15 px-2.5 py-1.5">
+                  <div className="inline-flex items-center gap-1.5 rounded-xl bg-black/15 border border-current/15 px-3 py-2">
                     <Moon className="w-3.5 h-3.5 opacity-80" />
                     <select
                       value={sleepTimerMinutes ?? ''}
@@ -592,14 +605,14 @@ export function RadioStationPage() {
                   </div>
                 )}
 
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2.5 rounded-xl bg-black/15 border border-current/15 px-3 py-1.5">
                   <button
                     type="button"
                     onClick={toggleMute}
                     aria-label={muted ? 'إلغاء الكتم' : 'كتم الصوت'}
-                    className={`p-3 rounded-xl cursor-pointer ${theme.controlBtn}`}
+                    className={`p-2 rounded-lg cursor-pointer ${theme.controlBtn}`}
                   >
-                    {muted || volume === 0 ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+                    {muted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                   </button>
                   <input
                     type="range"

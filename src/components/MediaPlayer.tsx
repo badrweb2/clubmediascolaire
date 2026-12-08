@@ -32,6 +32,7 @@ import { isSettingEnabled, VALID_GALLERY_LAYOUT_MODES } from '../lib/settingsDef
 
 interface MediaPlayerProps {
   title: string;
+  primaryMediaTitle?: string;
   contentType: ContentType;
   sourceMethod: SourceMethod;
   embedUrl: string;
@@ -953,6 +954,7 @@ export function CoordinatedGallerySection({
 
 export function MediaPlayer({
   title,
+  primaryMediaTitle,
   contentType,
   sourceMethod,
   embedUrl,
@@ -1251,9 +1253,30 @@ export function MediaPlayer({
     );
   };
 
+  const primaryHeading = primaryMediaTitle?.trim() || title;
+
   return (
     <div className="space-y-6">
-      {renderPrimaryPlayer()}
+      {nonImageExtraMedia.length > 0 ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+            <div className="flex items-center gap-2">
+              <span className="w-6 h-6 rounded-md bg-[#1E40AF] text-white inline-flex items-center justify-center text-xs font-mono font-bold">
+                1
+              </span>
+              <h3 className="text-sm sm:text-base font-semibold text-slate-900">
+                {primaryHeading}
+              </h3>
+            </div>
+            <span className="text-xs text-slate-500">
+              {CONTENT_TYPE_LABELS[contentType]}
+            </span>
+          </div>
+          {renderPrimaryPlayer()}
+        </div>
+      ) : (
+        renderPrimaryPlayer()
+      )}
       {hasGalleryExtras && (
         <CoordinatedGallerySection images={combinedGalleryUrls} title={title} compact={compact} />
       )}

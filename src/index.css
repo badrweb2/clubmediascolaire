@@ -22,6 +22,37 @@
   }
 }
 
+html[data-custom-heading-weight="1"] h1,
+html[data-custom-heading-weight="1"] h2,
+html[data-custom-heading-weight="1"] h3,
+html[data-custom-heading-weight="1"] h4,
+html[data-custom-heading-weight="1"] .font-display {
+  font-weight: var(--platform-heading-weight, 700);
+}
+
+html[data-custom-text="1"] body {
+  color: var(--platform-text-color);
+}
+
+html[data-custom-text="1"] .text-slate-900:not([data-preserve-color="true"]):not([data-preserve-color="true"] *),
+html[data-custom-text="1"] .text-slate-800:not([data-preserve-color="true"]):not([data-preserve-color="true"] *),
+html[data-custom-text="1"] .text-slate-700:not([data-preserve-color="true"]):not([data-preserve-color="true"] *) {
+  color: var(--platform-text-color);
+}
+
+html[data-custom-muted="1"] .text-slate-600:not([data-preserve-color="true"]):not([data-preserve-color="true"] *),
+html[data-custom-muted="1"] .text-slate-500:not([data-preserve-color="true"]):not([data-preserve-color="true"] *) {
+  color: var(--platform-muted-color);
+}
+
+html[data-custom-heading="1"] h1:not(.text-white):not([data-preserve-color="true"]):not([data-preserve-color="true"] *),
+html[data-custom-heading="1"] h2:not(.text-white):not([data-preserve-color="true"]):not([data-preserve-color="true"] *),
+html[data-custom-heading="1"] h3:not(.text-white):not([data-preserve-color="true"]):not([data-preserve-color="true"] *),
+html[data-custom-heading="1"] h4:not(.text-white):not([data-preserve-color="true"]):not([data-preserve-color="true"] *),
+html[data-custom-heading="1"] .font-display:not(.text-white):not([data-preserve-color="true"]):not([data-preserve-color="true"] *) {
+  color: var(--platform-heading-color);
+}
+
 @keyframes heroAutoZoom {
   0%, 100% {
     transform: scale(1);
@@ -118,6 +149,21 @@
 .radio-eq-bar {
   transform-origin: bottom center;
   animation: radioEqPulse var(--eq-speed, 0.85s) ease-in-out infinite;
+}
+
+@keyframes radioHeroPlayPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 14px 32px -6px rgba(37, 99, 235, 0.45), 0 0 0 0 rgba(59, 130, 246, 0.45);
+  }
+  50% {
+    transform: scale(1.045);
+    box-shadow: 0 20px 38px -6px rgba(37, 99, 235, 0.55), 0 0 0 14px rgba(59, 130, 246, 0);
+  }
+}
+
+.animate-radio-hero-play {
+  animation: radioHeroPlayPulse 2.3s ease-in-out infinite;
 }
 
 .reduce-motion-platform *,

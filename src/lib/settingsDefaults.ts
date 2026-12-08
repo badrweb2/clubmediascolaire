@@ -17,6 +17,7 @@ import type {
   EventsStyle,
   FaqItem,
   GalleryLayoutMode,
+  HomePromoVideoPlacement,
   HonorRollPlacement,
   HonorRollStyle,
   PlatformEventItem,
@@ -225,6 +226,28 @@ export const GALLERY_LAYOUT_OPTIONS: Array<{
 ];
 
 export const VALID_ANNOUNCEMENT_SPEEDS: AnnouncementSpeed[] = ['slow', 'normal', 'fast'];
+export const VALID_FONT_FAMILIES = ['ibm', 'cairo', 'tajawal', 'almarai', 'kufi', 'changa', 'amiri'] as const;
+export const VALID_HEADING_FONT_FAMILIES = [
+  'inherit',
+  'readex',
+  'ibm',
+  'cairo',
+  'tajawal',
+  'almarai',
+  'kufi',
+  'changa',
+  'amiri',
+] as const;
+export const VALID_FONT_SIZE_SCALES = ['compact', 'normal', 'large', 'xlarge'] as const;
+export const VALID_HEADING_WEIGHTS = ['600', '700', '800'] as const;
+export const VALID_HOME_PROMO_VIDEO_PLACEMENTS: HomePromoVideoPlacement[] = [
+  'below_hero',
+  'above_hero_media',
+  'home_bottom',
+];
+export function isValidHexColor(raw: string): boolean {
+  return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(raw.trim());
+}
 export const VALID_HOME_SECTION_LIMITS = ['3', '4', '6', '8'] as const;
 export const VALID_JINGLE_FREQUENCIES = ['1', '2', '3'] as const;
 export const VALID_HONOR_ROLL_STYLES: HonorRollStyle[] = ['cards', 'podium', 'table'];
@@ -596,6 +619,11 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   bg_cards: '#FFFFFF',
   bg_work_detail: '',
   font_family: 'ibm',
+  heading_font_family: 'inherit',
+  text_color: '',
+  muted_text_color: '',
+  heading_color: '',
+  heading_weight: '700',
   card_radius: 'rounded',
   enable_ui_sounds: '1',
   hero_zoom_enabled: '1',
@@ -611,6 +639,12 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   hidden_nav_keys_json: '[]',
   custom_nav_items_json: '[]',
   hero_extra_covers_json: '[]',
+  home_promo_video_enabled: '0',
+  home_promo_video_url: '',
+  home_promo_video_title: 'فيديو إشهاري تعريفي بالمنصة',
+  home_promo_video_subtitle:
+    'شاهد جولة مرئية سريعة للتعرف على فضاءات الإبداع وأنشطة تلاميذ مدرسة الحسن الداخل.',
+  home_promo_video_placement: 'below_hero',
   ui_sound_preset: 'classic',
   social_links_json: JSON.stringify(DEFAULT_SOCIAL_LINKS),
   honor_roll_enabled: '1',
@@ -779,6 +813,10 @@ const EXPLICIT_EMPTY_ALLOWED_PREFIXES = [
   'audit_',
   'dashboard_',
   'report_',
+  'heading_',
+  'text_color',
+  'muted_text_',
+  'home_promo_',
 ];
 
 export function mergePlatformSettings(rawMap: Record<string, string | undefined>): PlatformSettings {

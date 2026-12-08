@@ -25,16 +25,19 @@ import {
   MessageSquare,
   MessageSquareHeart,
   Palette,
+  Play,
   Plus,
   Radio,
   RotateCcw,
   Save,
+  Search,
   Shield,
   Shuffle,
   Sliders,
   Sparkles,
   Trash2,
   Trophy,
+  Type,
   Upload,
   UserPlus,
   Users,
@@ -47,7 +50,12 @@ import { AdminLayout } from './AdminLayout.tsx';
 import { ConfirmDeleteDropdown } from '../../components/ConfirmDeleteDropdown.tsx';
 import { ConfirmActionDropdown } from '../../components/ConfirmActionDropdown.tsx';
 import { SocialBrandIcon, getSocialBrandColor } from '../../components/SocialBrandIcon.tsx';
-import { isSafeUrl, normalizeImageUrl } from '../../lib/mediaUtils.ts';
+import {
+  CONTENT_TYPE_LABELS,
+  isSafeUrl,
+  normalizeImageUrl,
+  parseMediaUrlClient,
+} from '../../lib/mediaUtils.ts';
 import {
   ADMIN_PERMISSION_LABELS,
   ALL_ADMIN_PERMISSIONS,
@@ -108,6 +116,7 @@ import type {
   EventsFontSize,
   EventsStyle,
   FaqItem,
+  HomePromoVideoPlacement,
   PlatformEventItem,
   PlatformSettings,
   RadioRequestItem,
@@ -240,6 +249,9 @@ export function AdminSettingsPage() {
   const [clubsList, setClubsList] = useState<SchoolClubItem[]>(DEFAULT_SCHOOL_CLUBS);
   const [competitionsList, setCompetitionsList] = useState<CompetitionItem[]>(DEFAULT_COMPETITIONS);
   const [nomineeWorks, setNomineeWorks] = useState<WorkItem[]>([]);
+  const [nomineeSearch, setNomineeSearch] = useState('');
+  const [nomineeCornerFilter, setNomineeCornerFilter] = useState('all');
+  const [nomineeTypeFilter, setNomineeTypeFilter] = useState('all');
   const [commentsList, setCommentsList] = useState<WorkCommentItem[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(false);
   const [commentsFilter, setCommentsFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
@@ -481,9 +493,13 @@ export function AdminSettingsPage() {
           title: comp.title.trim(),
           description: comp.description.trim(),
           badge_label: comp.badge_label.trim() || 'مسابقة تفاعلية',
+          start_date_iso: (comp.start_date_iso || '').trim(),
           end_date_iso: comp.end_date_iso.trim(),
           status: comp.status || 'active',
           work_ids: Array.isArray(comp.work_ids) ? comp.work_ids : [],
+          card_bg: (comp.card_bg || '').trim(),
+          card_style: comp.card_style || 'inherit',
+          show_countdown: comp.show_countdown !== false,
           enabled: comp.enabled !== false,
         }))
         .filter((comp) => comp.title);
@@ -2055,6 +2071,435 @@ export function AdminSettingsPage() {
                   </div>
                 </div>
 
+                {/* Complete Platform Typography & Colors Panel */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                        <Type className="w-5 h-5 text-[#1E40AF]" />
+                        <span>إعدادات خط المنصة الكامل والألوان (النوع، الحجم، الألوان، العناوين)</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-1">
+                        تحكم دقيق في نوع خط النصوص والعناوين، حجم القراءة العام، سماكة العناوين، وألوان النصوص والكتابات عبر كامل صفحات المنصة.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((f) => ({
+                          ...f,
+                          font_family: 'ibm',
+                          heading_font_family: 'inherit',
+                          font_size_scale: 'normal',
+                          heading_weight: '700',
+                          heading_color: '',
+                          text_color: '',
+                          muted_text_color: '',
+                        }))
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>استعادة الخطوط والألوان الافتراضية</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        نوع خط النصوص الأساسي
+                      </label>
+                      <select
+                        value={form.font_family}
+                        onChange={(e) => setForm((f) => ({ ...f, font_family: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="ibm">IBM Plex Sans Arabic (الافتراضي)</option>
+                        <option value="cairo">Cairo — خط القاهرة العصري</option>
+                        <option value="tajawal">Tajawal — خط تجوّل الواضح</option>
+                        <option value="almarai">Almarai — خط المراعي المدرسي</option>
+                        <option value="kufi">Noto Kufi Arabic — خط كوفي أنيق</option>
+                        <option value="changa">Changa — خط طفولي وحيوي</option>
+                        <option value="amiri">Amiri — خط أميري الأدبي التراثي</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        نوع خط العناوين الرئيسية والفرعية
+                      </label>
+                      <select
+                        value={form.heading_font_family || 'inherit'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, heading_font_family: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="inherit">نفس خط النصوص الأساسي</option>
+                        <option value="readex">Readex Pro — خط العناوين الهندسي</option>
+                        <option value="ibm">IBM Plex Sans Arabic</option>
+                        <option value="cairo">Cairo — خط القاهرة</option>
+                        <option value="tajawal">Tajawal — خط تجوّل</option>
+                        <option value="almarai">Almarai — خط المراعي</option>
+                        <option value="kufi">Noto Kufi Arabic — كوفي</option>
+                        <option value="changa">Changa — حيوي</option>
+                        <option value="amiri">Amiri — أدبي تراثي</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        حجم الخط العام للمنصة
+                      </label>
+                      <select
+                        value={form.font_size_scale}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, font_size_scale: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="compact">مدمج ومريح (15px)</option>
+                        <option value="normal">عادي متوازن (الافتراضي 16px)</option>
+                        <option value="large">كبير وواضح (17.5px)</option>
+                        <option value="xlarge">كبير جداً وواضح جداً (19px)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        سماكة خط العناوين
+                      </label>
+                      <select
+                        value={form.heading_weight || '700'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, heading_weight: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="600">متوسط أنيق (SemiBold)</option>
+                        <option value="700">عريض قياسي (Bold — الافتراضي)</option>
+                        <option value="800">سميك جداً بارز (ExtraBold)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Text, Heading, and Muted Text Color Pickers */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-slate-100">
+                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-semibold text-slate-800">
+                          لون العناوين الرئيسية والفرعية
+                        </label>
+                        {form.heading_color && (
+                          <button
+                            type="button"
+                            onClick={() => setForm((f) => ({ ...f, heading_color: '' }))}
+                            className="text-[11px] text-slate-500 hover:text-rose-700 cursor-pointer"
+                          >
+                            افتراضي
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={
+                            /^#[0-9a-fA-F]{6}$/.test(form.heading_color || '')
+                              ? form.heading_color
+                              : '#0F172A'
+                          }
+                          onChange={(e) =>
+                            setForm((f) => ({ ...f, heading_color: e.target.value }))
+                          }
+                          className="w-9 h-9 rounded-lg border border-slate-300 cursor-pointer p-0.5 bg-white shrink-0"
+                        />
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={form.heading_color || ''}
+                          onChange={(e) =>
+                            setForm((f) => ({ ...f, heading_color: e.target.value }))
+                          }
+                          placeholder="#0F172A (تلقائي)"
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-semibold text-slate-800">
+                          لون النصوص والكتابات العامة
+                        </label>
+                        {form.text_color && (
+                          <button
+                            type="button"
+                            onClick={() => setForm((f) => ({ ...f, text_color: '' }))}
+                            className="text-[11px] text-slate-500 hover:text-rose-700 cursor-pointer"
+                          >
+                            افتراضي
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={
+                            /^#[0-9a-fA-F]{6}$/.test(form.text_color || '')
+                              ? form.text_color
+                              : '#1E293B'
+                          }
+                          onChange={(e) =>
+                            setForm((f) => ({ ...f, text_color: e.target.value }))
+                          }
+                          className="w-9 h-9 rounded-lg border border-slate-300 cursor-pointer p-0.5 bg-white shrink-0"
+                        />
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={form.text_color || ''}
+                          onChange={(e) =>
+                            setForm((f) => ({ ...f, text_color: e.target.value }))
+                          }
+                          placeholder="#1E293B (تلقائي)"
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-semibold text-slate-800">
+                          لون الوصف والنصوص الثانوية
+                        </label>
+                        {form.muted_text_color && (
+                          <button
+                            type="button"
+                            onClick={() => setForm((f) => ({ ...f, muted_text_color: '' }))}
+                            className="text-[11px] text-slate-500 hover:text-rose-700 cursor-pointer"
+                          >
+                            افتراضي
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={
+                            /^#[0-9a-fA-F]{6}$/.test(form.muted_text_color || '')
+                              ? form.muted_text_color
+                              : '#475569'
+                          }
+                          onChange={(e) =>
+                            setForm((f) => ({ ...f, muted_text_color: e.target.value }))
+                          }
+                          className="w-9 h-9 rounded-lg border border-slate-300 cursor-pointer p-0.5 bg-white shrink-0"
+                        />
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={form.muted_text_color || ''}
+                          onChange={(e) =>
+                            setForm((f) => ({ ...f, muted_text_color: e.target.value }))
+                          }
+                          placeholder="#475569 (تلقائي)"
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Quick Typography Color Palettes */}
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="text-slate-500">توليفات ألوان سريعة للنصوص والعناوين:</span>
+                    {[
+                      { label: 'كلاسيكي كحلي', heading: '#0F172A', text: '#1E293B', muted: '#475569' },
+                      { label: 'أزرق ملكي تربوي', heading: '#1E3A8A', text: '#1E293B', muted: '#475569' },
+                      { label: 'زمردي هادئ', heading: '#065F46', text: '#1F2937', muted: '#4B5563' },
+                      { label: 'تراثي دافئ', heading: '#78350F', text: '#292524', muted: '#57534E' },
+                    ].map((pal) => (
+                      <button
+                        key={pal.label}
+                        type="button"
+                        onClick={() =>
+                          setForm((f) => ({
+                            ...f,
+                            heading_color: pal.heading,
+                            text_color: pal.text,
+                            muted_text_color: pal.muted,
+                          }))
+                        }
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:border-[#1E40AF] cursor-pointer"
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full"
+                          style={{ backgroundColor: pal.heading }}
+                        />
+                        <span>{pal.label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Live Typography & Colors Preview */}
+                  <div
+                    style={{
+                      fontFamily: resolveFontFamilyStack(form.font_family).sans,
+                      fontSize:
+                        form.font_size_scale === 'compact'
+                          ? '15px'
+                          : form.font_size_scale === 'large'
+                            ? '17.5px'
+                            : form.font_size_scale === 'xlarge'
+                              ? '19px'
+                              : '16px',
+                    }}
+                    className="p-4 rounded-xl border border-blue-100 bg-blue-50/40 space-y-1.5"
+                  >
+                    <div className="text-[11px] font-medium text-[#1E40AF]">
+                      معاينة فورية لخط وألوان المنصة قبل الحفظ:
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: resolveFontFamilyStack(
+                          form.heading_font_family && form.heading_font_family !== 'inherit'
+                            ? form.heading_font_family
+                            : form.font_family
+                        ).display,
+                        fontWeight: Number(form.heading_weight || '700'),
+                        color: form.heading_color || '#0F172A',
+                      }}
+                      className="text-lg"
+                    >
+                      {form.platform_title || 'المنصة التعليمية لمدرسة الحسن الداخل'}
+                    </div>
+                    <p
+                      style={{ color: form.text_color || '#1E293B' }}
+                      className="text-sm leading-relaxed"
+                    >
+                      نموذج للنص الأساسي الذي يعرض تفاصيل الأنشطة والمشاريع والإبداعات الطلابية في المنصة.
+                    </p>
+                    <p
+                      style={{ color: form.muted_text_color || '#475569' }}
+                      className="text-xs"
+                    >
+                      نموذج للوصف الثانوي والبيانات التوضيحية المرافقة للمحتويات.
+                    </p>
+                  </div>
+                </section>
+
+                {/* Homepage Promotional Video Settings */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                        <Play className="w-5 h-5 text-[#1E40AF]" />
+                        <span>فيديو إشهاري تعريفي للمنصة في الصفحة الرئيسية</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-1">
+                        أضف فيديو ترحيبي أو إشهاري للمنصة في الصفحة الرئيسية (يدعم روابط YouTube أو Google Drive أو MP4 المباشر)، أو أوقفه لإخفائه.
+                      </p>
+                    </div>
+                    <label className="inline-flex items-center gap-2.5 text-sm font-semibold text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={form.home_promo_video_enabled === '1'}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            home_promo_video_enabled: e.target.checked ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF] rounded"
+                      />
+                      <span>إظهار الفيديو الإشهاري بالرئيسية</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="md:col-span-2 space-y-1.5">
+                      <label className="block text-xs font-medium text-slate-600">
+                        رابط الفيديو الإشهاري (YouTube أو Google Drive أو رابط MP4 مباشر)
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={form.home_promo_video_url || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, home_promo_video_url: e.target.value }))
+                        }
+                        placeholder="https://www.youtube.com/watch?v=... أو https://drive.google.com/file/d/... أو https://.../promo.mp4"
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-left"
+                      />
+                      {form.home_promo_video_url?.trim() && (() => {
+                        const raw = form.home_promo_video_url.trim();
+                        if (!isSafeUrl(raw)) {
+                          return (
+                            <p className="text-[11px] text-rose-700">
+                              الرابط غير صالح؛ يجب أن يبدأ بـ https:// أو http://
+                            </p>
+                          );
+                        }
+                        const parsed = parseMediaUrlClient(raw, 'direct', 'video');
+                        return (
+                          <p className="text-[11px] text-emerald-700">
+                            تم التعرف على الفيديو ({parsed.sourceMethod === 'youtube' ? 'YouTube' : parsed.sourceMethod === 'gdrive' ? 'Google Drive' : 'فيديو مباشر'}) وجاهز للعرض في الرئيسية.
+                          </p>
+                        );
+                      })()}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        عنوان قسم الفيديو الإشهاري
+                      </label>
+                      <input
+                        type="text"
+                        value={form.home_promo_video_title || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, home_promo_video_title: e.target.value }))
+                        }
+                        placeholder="فيديو إشهاري تعريفي بالمنصة"
+                        className="w-full px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        موضع ظهور الفيديو بالصفحة الرئيسية
+                      </label>
+                      <select
+                        value={form.home_promo_video_placement || 'below_hero'}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            home_promo_video_placement: e.target.value as HomePromoVideoPlacement,
+                          }))
+                        }
+                        className="w-full px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="below_hero">أسفل الواجهة الترحيبية مباشرة (الافتراضي)</option>
+                        <option value="above_hero_media">داخل إطار الواجهة الرئيسية</option>
+                        <option value="home_bottom">في أسفل الصفحة الرئيسية</option>
+                      </select>
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                        وصف مختصر يظهر مع الفيديو (اختياري)
+                      </label>
+                      <input
+                        type="text"
+                        value={form.home_promo_video_subtitle || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, home_promo_video_subtitle: e.target.value }))
+                        }
+                        placeholder="شاهد جولة مرئية سريعة للتعرف على فضاءات الإبداع وأنشطة التلاميذ..."
+                        className="w-full px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                  </div>
+                </section>
+
                 {/* Footer Social Media Links Manager */}
                 <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -3003,6 +3448,7 @@ export function AdminSettingsPage() {
                         <option value="compact">مدمج ومريح (15px)</option>
                         <option value="normal">عادي متوازن (الافتراضي 16px)</option>
                         <option value="large">كبير وواضح للتلاميذ (17.5px)</option>
+                        <option value="xlarge">كبير جداً وواضح جداً (19px)</option>
                       </select>
                     </div>
 
@@ -6566,54 +7012,147 @@ export function AdminSettingsPage() {
                             className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
                           />
 
-                          <div className="space-y-1.5">
-                            <div className="text-[11px] font-medium text-slate-600">
-                              اختر الإنتاجات المرشحة في هذه المسابقة ({comp.work_ids.length} مختار):
+                          <div className="space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="text-[11px] font-medium text-slate-600">
+                                اختر الإنتاجات المرشحة في هذه المسابقة ({comp.work_ids.length} مختار):
+                              </div>
+                              {(nomineeSearch || nomineeCornerFilter !== 'all' || nomineeTypeFilter !== 'all') && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setNomineeSearch('');
+                                    setNomineeCornerFilter('all');
+                                    setNomineeTypeFilter('all');
+                                  }}
+                                  className="text-[11px] text-[#1E40AF] hover:underline cursor-pointer"
+                                >
+                                  إعادة ضبط فلاتر البحث
+                                </button>
+                              )}
                             </div>
+
+                            {nomineeWorks.length > 0 && (
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <div className="relative">
+                                  <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                  <input
+                                    type="text"
+                                    value={nomineeSearch}
+                                    onChange={(e) => setNomineeSearch(e.target.value)}
+                                    placeholder="بحث بعنوان العمل أو اسم التلميذ..."
+                                    className="w-full pr-8 pl-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px]"
+                                  />
+                                </div>
+                                <select
+                                  value={nomineeCornerFilter}
+                                  onChange={(e) => setNomineeCornerFilter(e.target.value)}
+                                  aria-label="تصفية حسب الركن أو التصنيف"
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px]"
+                                >
+                                  <option value="all">كل الأركان والتصنيفات</option>
+                                  {categories.map((cat) => (
+                                    <option key={cat.id} value={String(cat.id)}>
+                                      {cat.parent_id ? `↳ ${cat.name}` : cat.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                <select
+                                  value={nomineeTypeFilter}
+                                  onChange={(e) => setNomineeTypeFilter(e.target.value)}
+                                  aria-label="تصفية حسب نوع المحتوى"
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px]"
+                                >
+                                  <option value="all">كل أنواع المحتوى</option>
+                                  {Object.entries(CONTENT_TYPE_LABELS).map(([k, label]) => (
+                                    <option key={k} value={k}>
+                                      {label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+
                             {nomineeWorks.length === 0 ? (
                               <div className="text-[11px] text-slate-400">
                                 لا توجد أعمال منشورة متاحة حالياً للاختيار.
                               </div>
-                            ) : (
-                              <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-2 rounded-lg border border-slate-200 bg-white">
-                                {nomineeWorks.map((w) => {
-                                  const checked = comp.work_ids.includes(w.id);
-                                  return (
-                                    <label
-                                      key={w.id}
-                                      className={`flex items-center gap-2 px-2 py-1.5 rounded text-[11px] cursor-pointer ${
-                                        checked
-                                          ? 'bg-amber-50 text-amber-900 font-semibold'
-                                          : 'hover:bg-slate-50 text-slate-700'
-                                      }`}
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={checked}
-                                        onChange={() =>
-                                          setCompetitionsList((prev) =>
-                                            prev.map((x, i) =>
-                                              i === idx
-                                                ? {
-                                                    ...x,
-                                                    work_ids: checked
-                                                      ? x.work_ids.filter((id) => id !== w.id)
-                                                      : [...x.work_ids, w.id],
-                                                  }
-                                                : x
-                                            )
-                                          )
-                                        }
-                                        className="w-3.5 h-3.5 accent-amber-600 shrink-0"
-                                      />
-                                      <span className="truncate">
-                                        {w.title} {w.student_name ? `— ${w.student_name}` : ''}
-                                      </span>
-                                    </label>
-                                  );
-                                })}
-                              </div>
-                            )}
+                            ) : (() => {
+                              const q = nomineeSearch.trim().toLowerCase();
+                              const catFilterId = nomineeCornerFilter !== 'all' ? Number(nomineeCornerFilter) : null;
+                              const filteredNominees = nomineeWorks.filter((w) => {
+                                if (nomineeTypeFilter !== 'all' && w.content_type !== nomineeTypeFilter) {
+                                  return false;
+                                }
+                                if (catFilterId !== null && Number.isInteger(catFilterId)) {
+                                  const matchesCat =
+                                    w.category_id === catFilterId ||
+                                    w.subcategory_id === catFilterId ||
+                                    (Array.isArray(w.extra_category_ids) &&
+                                      w.extra_category_ids.includes(catFilterId));
+                                  if (!matchesCat) return false;
+                                }
+                                if (q) {
+                                  const hay = `${w.title} ${w.student_name} ${w.keywords || ''}`.toLowerCase();
+                                  if (!hay.includes(q)) return false;
+                                }
+                                return true;
+                              });
+
+                              if (filteredNominees.length === 0) {
+                                return (
+                                  <div className="p-3 rounded-lg border border-slate-200 bg-white text-[11px] text-slate-500 text-center">
+                                    لا توجد أعمال مطابقة لخيارات التصفية المحددة.
+                                  </div>
+                                );
+                              }
+
+                              return (
+                                <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-2 rounded-lg border border-slate-200 bg-white">
+                                  {filteredNominees.map((w) => {
+                                    const checked = comp.work_ids.includes(w.id);
+                                    return (
+                                      <label
+                                        key={w.id}
+                                        className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded text-[11px] cursor-pointer ${
+                                          checked
+                                            ? 'bg-amber-50 text-amber-900 font-semibold'
+                                            : 'hover:bg-slate-50 text-slate-700'
+                                        }`}
+                                      >
+                                        <span className="flex items-center gap-2 min-w-0">
+                                          <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={() =>
+                                              setCompetitionsList((prev) =>
+                                                prev.map((x, i) =>
+                                                  i === idx
+                                                    ? {
+                                                        ...x,
+                                                        work_ids: checked
+                                                          ? x.work_ids.filter((id) => id !== w.id)
+                                                          : [...x.work_ids, w.id],
+                                                      }
+                                                    : x
+                                                )
+                                              )
+                                            }
+                                            className="w-3.5 h-3.5 accent-amber-600 shrink-0"
+                                          />
+                                          <span className="truncate">
+                                            {w.title} {w.student_name ? `— ${w.student_name}` : ''}
+                                          </span>
+                                        </span>
+                                        <span className="text-[10px] text-slate-400 shrink-0">
+                                          {CONTENT_TYPE_LABELS[w.content_type]}
+                                        </span>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            })()}
                           </div>
                         </div>
                       ))}

@@ -409,6 +409,7 @@ export function WorkDetailPage({
         {/* Built-in Platform Player / Viewer */}
         <MediaPlayer
           title={item.title}
+          primaryMediaTitle={item.primary_media_title}
           contentType={item.content_type}
           sourceMethod={item.source_method}
           embedUrl={item.embed_url}

@@ -40,6 +40,7 @@ export interface ExtraMediaItem {
 export interface WorkItem {
   id: number;
   title: string;
+  primary_media_title?: string;
   description: string;
   student_name: string;
   student_avatar_url?: string;
@@ -152,6 +153,11 @@ export interface PlatformSettings {
   bg_cards: string;
   bg_work_detail: string;
   font_family: string;
+  heading_font_family: string;
+  text_color: string;
+  muted_text_color: string;
+  heading_color: string;
+  heading_weight: string;
   card_radius: string;
   enable_ui_sounds: string;
   hero_zoom_enabled: string;
@@ -167,6 +173,11 @@ export interface PlatformSettings {
   hidden_nav_keys_json: string;
   custom_nav_items_json: string;
   hero_extra_covers_json: string;
+  home_promo_video_enabled: string;
+  home_promo_video_url: string;
+  home_promo_video_title: string;
+  home_promo_video_subtitle: string;
+  home_promo_video_placement: string;
   ui_sound_preset: string;
   social_links_json: string;
   // Honor Roll & Creative Student Portfolio
@@ -311,6 +322,7 @@ export type ClubsStyle = 'cards' | 'compact' | 'spotlight';
 export type CompetitionsPlacement = 'home_top' | 'home_bottom' | 'competitions_page' | 'both';
 export type CompetitionsStyle = 'podium' | 'cards' | 'compact';
 export type CompetitionCardStyle = 'inherit' | 'podium' | 'cards' | 'compact' | 'royal-gold' | 'glass-modern';
+export type HomePromoVideoPlacement = 'below_hero' | 'above_hero_media' | 'home_bottom';
 
 export interface WorkCommentItem {
   id: number;

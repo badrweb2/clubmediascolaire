@@ -24,7 +24,12 @@ import {
   VALID_EVENTS_FONT_SIZES,
   VALID_EVENTS_PLACEMENTS,
   VALID_EVENTS_STYLES,
+  VALID_FONT_FAMILIES,
+  VALID_FONT_SIZE_SCALES,
   VALID_GALLERY_LAYOUT_MODES,
+  VALID_HEADING_FONT_FAMILIES,
+  VALID_HEADING_WEIGHTS,
+  VALID_HOME_PROMO_VIDEO_PLACEMENTS,
   VALID_HOME_SECTION_LIMITS,
   VALID_HONOR_ROLL_PLACEMENTS,
   VALID_HONOR_ROLL_STYLES,
@@ -42,6 +47,7 @@ import {
   doesWorkMatchClub,
   isSafeSocialUrl,
   isSettingEnabled,
+  isValidHexColor,
   mergePlatformSettings,
   parseClubsListJson,
   parseCompetitionsJson,
@@ -292,6 +298,7 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
     db.prepare(`CREATE TABLE IF NOT EXISTS work_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       title TEXT NOT NULL,
+      primary_media_title TEXT NOT NULL DEFAULT '',
       description TEXT NOT NULL DEFAULT '',
       student_name TEXT NOT NULL DEFAULT '',
       student_avatar_url TEXT NOT NULL DEFAULT '',
@@ -719,6 +726,9 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
   if (!workCols.some((c) => c.name === 'student_avatar_url')) {
     await db.prepare(`ALTER TABLE work_items ADD COLUMN student_avatar_url TEXT NOT NULL DEFAULT ''`).run();
   }
+  if (!workCols.some((c) => c.name === 'primary_media_title')) {
+    await db.prepare(`ALTER TABLE work_items ADD COLUMN primary_media_title TEXT NOT NULL DEFAULT ''`).run();
+  }
 
   const sortOrderMigrated = await db
     .prepare(`SELECT value FROM platform_settings WHERE key = '_internal_work_sort_order_migrated'`)
@@ -1008,6 +1018,7 @@ function mapWorkRow(row: Record<string, unknown>): WorkItem {
   return {
     id: Number(row.id),
     title: String(row.title || ''),
+    primary_media_title: String(row.primary_media_title || ''),
     description: String(row.description || ''),
     student_name: String(row.student_name || ''),
     student_avatar_url: String(row.student_avatar_url || ''),
@@ -1467,6 +1478,8 @@ function isAssistantTeacherOnlyD1(access: VerifiedAdminAccessD1): boolean {
 
 function sanitizeWorkPayloadEdge(body: Record<string, unknown>) {
   const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const primaryMediaTitle =
+    typeof body.primary_media_title === 'string' ? body.primary_media_title.trim().slice(0, 160) : '';
   const originalUrl = typeof body.original_url === 'string' ? body.original_url.trim() : '';
   if (!title) return { error: 'يرجى كتابة عنوان الإنتاج.' } as const;
   if (!originalUrl || !isSafeUrl(originalUrl)) {
@@ -1557,6 +1570,7 @@ function sanitizeWorkPayloadEdge(body: Record<string, unknown>) {
   return {
     data: {
       title,
+      primary_media_title: primaryMediaTitle,
       description: typeof body.description === 'string' ? body.description.trim() : '',
       student_name: typeof body.student_name === 'string' ? body.student_name.trim() : '',
       student_avatar_url: studentAvatarUrl,
@@ -3234,11 +3248,11 @@ export async function onRequest(context: EventContext): Promise<Response> {
 
       const insertSql = `
         INSERT INTO work_items (
-          title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+          title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
           content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
           thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
           status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
       `;
 
       const stmts = prepared.map((entry) => {
@@ -3249,6 +3263,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
           .prepare(insertSql)
           .bind(
             d.title,
+            d.primary_media_title,
             d.description,
             d.student_name,
             d.student_avatar_url,
@@ -3328,14 +3343,15 @@ export async function onRequest(context: EventContext): Promise<Response> {
       const res = await db
         .prepare(`
           INSERT INTO work_items (
-            title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+            title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
             content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
             thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
             status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
         `)
         .bind(
           d.title,
+          d.primary_media_title,
           d.description,
           d.student_name,
           d.student_avatar_url,
@@ -3521,7 +3537,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
         await db
           .prepare(`
             UPDATE work_items SET
-              title = ?, description = ?, student_name = ?, student_avatar_url = ?, grade_level = ?, class_section = ?,
+              title = ?, primary_media_title = ?, description = ?, student_name = ?, student_avatar_url = ?, grade_level = ?, class_section = ?,
               publish_date = ?, publish_at = ?, series_id = ?, series_order = ?,
               content_type = ?, source_method = ?, original_url = ?,
               embed_url = ?, media_mime = ?, intro_audio_url = ?, thumbnail_url = ?, gallery_urls = ?, extra_media = ?,
@@ -3531,6 +3547,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
           `)
           .bind(
             d.title,
+            d.primary_media_title,
             d.description,
             d.student_name,
             d.student_avatar_url,
@@ -4095,6 +4112,57 @@ export async function onRequest(context: EventContext): Promise<Response> {
             if (k === 'competitions_json') {
               trimmed = JSON.stringify(parseCompetitionsJson(trimmed || '[]'));
             }
+            if (k === 'font_family') {
+              if (!VALID_FONT_FAMILIES.includes(trimmed as (typeof VALID_FONT_FAMILIES)[number])) {
+                trimmed = 'ibm';
+              }
+            }
+            if (k === 'heading_font_family') {
+              if (!VALID_HEADING_FONT_FAMILIES.includes(trimmed as (typeof VALID_HEADING_FONT_FAMILIES)[number])) {
+                trimmed = 'inherit';
+              }
+            }
+            if (k === 'font_size_scale') {
+              if (!VALID_FONT_SIZE_SCALES.includes(trimmed as (typeof VALID_FONT_SIZE_SCALES)[number])) {
+                trimmed = 'normal';
+              }
+            }
+            if (k === 'heading_weight') {
+              if (!VALID_HEADING_WEIGHTS.includes(trimmed as (typeof VALID_HEADING_WEIGHTS)[number])) {
+                trimmed = '700';
+              }
+            }
+            if ((k === 'text_color' || k === 'muted_text_color' || k === 'heading_color') && trimmed) {
+              if (!isValidHexColor(trimmed)) {
+                return jsonResponse({ error: 'صيغة اللون المدخل غير صالحة (استخدم صيغة HEX مثل #0F172A).' }, 400);
+              }
+            }
+            if (k === 'home_promo_video_enabled') {
+              trimmed = trimmed === '1' ? '1' : '0';
+            }
+            if (k === 'home_promo_video_url' && trimmed) {
+              if (!isSafeUrl(trimmed)) {
+                return jsonResponse(
+                  { error: 'رابط الفيديو الإشهاري غير صالح (يجب أن يبدأ بـ https:// أو http://).' },
+                  400
+                );
+              }
+            }
+            if (k === 'home_promo_video_placement') {
+              if (
+                !VALID_HOME_PROMO_VIDEO_PLACEMENTS.includes(
+                  trimmed as (typeof VALID_HOME_PROMO_VIDEO_PLACEMENTS)[number]
+                )
+              ) {
+                trimmed = 'below_hero';
+              }
+            }
+            if (k === 'home_promo_video_title') {
+              trimmed = trimmed.slice(0, 140);
+            }
+            if (k === 'home_promo_video_subtitle') {
+              trimmed = trimmed.slice(0, 300);
+            }
             if (k === 'audit_log_limit') {
               const lim = Number(trimmed);
               trimmed = Number.isFinite(lim) ? String(Math.max(10, Math.min(100, Math.floor(lim)))) : '25';
@@ -4549,14 +4617,15 @@ export async function onRequest(context: EventContext): Promise<Response> {
           const wr = await db
             .prepare(`
               INSERT INTO work_items (
-                title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+                title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
                 content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
                 thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids,
                 keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, url_slug, created_by, approved_by, is_sample
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `)
             .bind(
               d.title,
+              d.primary_media_title,
               d.description,
               d.student_name,
               d.student_avatar_url,

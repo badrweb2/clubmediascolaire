@@ -124,6 +124,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
   const [extraMediaItems, setExtraMediaItems] = useState<ExtraMediaItem[]>([]);
 
   const [title, setTitle] = useState('');
+  const [primaryMediaTitle, setPrimaryMediaTitle] = useState('');
   const [urlSlug, setUrlSlug] = useState('');
   const [description, setDescription] = useState('');
   const [studentName, setStudentName] = useState('');
@@ -211,6 +212,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
         setMediaMime(item.media_mime);
         setExtraMediaItems(Array.isArray(item.extra_media) ? item.extra_media : []);
         setTitle(item.title);
+        setPrimaryMediaTitle(item.primary_media_title || '');
         setUrlSlug(item.url_slug || '');
         setDescription(item.description);
         setStudentName(item.student_name);
@@ -497,6 +499,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
       const cleanUrlSlug = sanitizeCustomUrlSlug(urlSlug);
       const payload = {
         title: title.trim(),
+        primary_media_title: primaryMediaTitle.trim(),
         url_slug: cleanUrlSlug,
         description: description.trim(),
         student_name: studentName.trim(),
@@ -539,6 +542,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
       );
 
       setUrlSlug(res.item.url_slug || '');
+      setPrimaryMediaTitle(res.item.primary_media_title || '');
       setStudentAvatarUrl(res.item.student_avatar_url || '');
       setStatus(res.item.status);
       setPublishAtLocal(isoToLocalDatetimeInput(res.item.publish_at));
@@ -641,7 +645,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="font-display text-2xl font-bold text-slate-900">
-              {editId ? 'تعديل ومعاينة المحتوى' : 'إضافة إنتاج طلابي جديد'}
+              {editId ? 'تعديل ومعاينة المحتوى' : 'إضافة إنتاج جديد'}
             </h1>
             <p className="text-sm text-slate-600 mt-1">
               الصق رابط المحتوى، تحقق من المعاينة المباشرة داخل المنصة، ثم احفظ كمسودة أو انشر للزوار.
@@ -757,6 +761,35 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
                     placeholder="اكتب عنوان المحتوى أو المقطع أو المشروع..."
                     className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
                   />
+                </div>
+
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+                  <label
+                    htmlFor="work-primary-media-title"
+                    className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-semibold text-slate-800"
+                  >
+                    {extraMediaItems.length > 0 && (
+                      <span className="w-5 h-5 rounded-md bg-[#1E40AF] text-white inline-flex items-center justify-center font-mono text-[11px] shrink-0">
+                        1
+                      </span>
+                    )}
+                    <span>
+                      {extraMediaItems.length > 0
+                        ? 'عنوان الوسيط رقم 1 (الأساسي)'
+                        : 'عنوان فرعي للوسيط الأول (اختياري)'}
+                    </span>
+                  </label>
+                  <input
+                    id="work-primary-media-title"
+                    type="text"
+                    value={primaryMediaTitle}
+                    onChange={(e) => setPrimaryMediaTitle(e.target.value)}
+                    placeholder="مثال: الجزء الأول — الشرح أو المقدمة المصورة (يظهر مرقماً برقم 1 عند إضافة وسائط متعددة)..."
+                    className="w-full px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                  />
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    في حال إضافة وسائط متعددة بالأسفل، يُرقّم هذا الوسيط تلقائياً برقم <strong>1</strong> متبوعاً بالوسائط 2، 3...
+                  </p>
                 </div>
 
                 <div className="space-y-2">
@@ -1801,6 +1834,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
 
                 <MediaPlayer
                   title={title || 'معاينة المحتوى'}
+                  primaryMediaTitle={primaryMediaTitle}
                   contentType={contentType}
                   sourceMethod={sourceMethod}
                   embedUrl={embedUrl || originalUrl}
