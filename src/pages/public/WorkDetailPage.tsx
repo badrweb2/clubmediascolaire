@@ -556,39 +556,58 @@ export function WorkDetailPage({
               const hasAvatarImage =
                 Boolean(normalizedAvatar && isSafeUrl(normalizedAvatar)) && !avatarFailed;
 
+              const studentProfileUrl = `/student?name=${encodeURIComponent(authorLabel)}&workId=${item.id}`;
+              const avatarBox = (
+                <div
+                  className={`w-20 h-20 rounded-2xl overflow-hidden shrink-0 flex items-center justify-center border-2 shadow-xs ${
+                    hasAvatarImage
+                      ? 'border-blue-100 bg-white'
+                      : 'border-blue-200 bg-gradient-to-br from-blue-50 via-indigo-50 to-amber-50 p-2 text-center'
+                  }`}
+                >
+                  {hasAvatarImage ? (
+                    <img
+                      src={normalizedAvatar}
+                      alt={authorLabel}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarFailed(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-[11px] font-bold leading-snug text-[#1E40AF] line-clamp-3 break-words">
+                      {authorLabel}
+                    </span>
+                  )}
+                </div>
+              );
+
               return (
                 <div className="mb-4 flex items-center gap-3.5 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5">
-                  <div
-                    className={`w-20 h-20 rounded-2xl overflow-hidden shrink-0 flex items-center justify-center border-2 shadow-xs ${
-                      hasAvatarImage
-                        ? 'border-blue-100 bg-white'
-                        : 'border-blue-200 bg-gradient-to-br from-blue-50 via-indigo-50 to-amber-50 p-2 text-center'
-                    }`}
-                  >
-                    {hasAvatarImage ? (
-                      <img
-                        src={normalizedAvatar}
-                        alt={authorLabel}
-                        referrerPolicy="no-referrer"
-                        onError={() => setAvatarFailed(true)}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <span className="text-[11px] font-bold leading-snug text-[#1E40AF] line-clamp-3 break-words">
-                        {authorLabel}
-                      </span>
-                    )}
-                  </div>
+                  {allowStudentProfile && item.student_name ? (
+                    <a
+                      href={studentProfileUrl}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate(studentProfileUrl);
+                      }}
+                      className="shrink-0 hover:opacity-90 transition-opacity cursor-pointer"
+                      title={`عرض ملف ${authorLabel}`}
+                    >
+                      {avatarBox}
+                    </a>
+                  ) : (
+                    avatarBox
+                  )}
 
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="text-[11px] font-medium text-slate-500">صاحب الموضوع</div>
                     <div className="text-sm sm:text-base font-bold text-slate-900 truncate">
                       {allowStudentProfile && item.student_name ? (
                         <a
-                          href={`/student?name=${encodeURIComponent(item.student_name)}`}
+                          href={studentProfileUrl}
                           onClick={(e) => {
                             e.preventDefault();
-                            navigate(`/student?name=${encodeURIComponent(item.student_name)}`);
+                            navigate(studentProfileUrl);
                           }}
                           className="text-[#1E40AF] hover:underline"
                         >
@@ -614,10 +633,10 @@ export function WorkDetailPage({
                   <dd className="font-medium text-slate-900 text-left">
                     {allowStudentProfile ? (
                       <a
-                        href={`/student?name=${encodeURIComponent(item.student_name)}`}
+                        href={`/student?name=${encodeURIComponent(item.student_name)}&workId=${item.id}`}
                         onClick={(e) => {
                           e.preventDefault();
-                          navigate(`/student?name=${encodeURIComponent(item.student_name)}`);
+                          navigate(`/student?name=${encodeURIComponent(item.student_name)}&workId=${item.id}`);
                         }}
                         className="text-[#1E40AF] hover:underline font-semibold"
                       >

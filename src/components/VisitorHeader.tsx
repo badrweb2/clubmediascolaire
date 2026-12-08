@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Menu, Search, X } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import { isSafeUrl, normalizeImageUrl } from '../lib/mediaUtils.ts';
+import { resolveBackgroundStyle } from '../lib/themePresets.ts';
 import {
   BUILTIN_NAV_ITEMS,
   parseCustomNavItems,
@@ -150,9 +151,13 @@ export function VisitorHeader() {
 
   const currentFull = searchParams.toString() ? `${pathname}?${searchParams.toString()}` : pathname;
   const accentColor = settings.primary_color || '#1E40AF';
+  const headerBgStyle = resolveBackgroundStyle(settings.bg_header, { isCard: true });
 
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs">
+    <header
+      style={headerBgStyle}
+      className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs"
+    >
       {/* Top Identity & Search Bar */}
       <div className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
         <a
@@ -203,7 +208,9 @@ export function VisitorHeader() {
       {/* Main Navigation Bar: Enlarged Interactive Buttons */}
       <nav
         aria-label="التنقل الرئيسي"
-        className="hidden lg:block border-t border-slate-100 bg-slate-50/75"
+        className={`hidden lg:block border-t border-slate-200/70 ${
+          headerBgStyle ? 'bg-white/35' : 'bg-slate-50/75'
+        }`}
       >
         <div className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-center gap-2 xl:gap-2.5">
           {navLinks.map((link) => {

@@ -16,7 +16,10 @@ import {
   playRadioTuningSweep,
   sendYouTubeAudioCommand,
 } from '../lib/radioEffects.ts';
+import { claimAudioPlayback, registerAudioController } from '../lib/audioCoordination.ts';
 import type { RadioJingleItem, RadioTickerExtra, RadioTrack } from '../types.ts';
+
+const GLOBAL_RADIO_SOURCE_ID = 'global-radio-station';
 
 export type RadioMode = 'archive' | 'live';
 
@@ -133,6 +136,20 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setCollapsed(settings.radio_default_collapsed === '1');
   }, [settings.radio_default_collapsed]);
+
+  useEffect(() => {
+    return registerAudioController(GLOBAL_RADIO_SOURCE_ID, () => {
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+      }
+      if (ytIframeRef.current) {
+        sendYouTubeAudioCommand(ytIframeRef.current, 'pauseVideo');
+      }
+      setInJingleTransition(false);
+      setJingleLabel('');
+      setPlaying(false);
+    });
+  }, []);
 
   const refreshRadioFeed = useCallback(async () => {
     setLoading(true);
@@ -264,7 +281,10 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
           nextIdx = 0;
         }
         setCurrentIndex(nextIdx);
-        if (shouldPlay) setPlaying(true);
+        if (shouldPlay) {
+          claimAudioPlayback(GLOBAL_RADIO_SOURCE_ID);
+          setPlaying(true);
+        }
         advanceInProgressRef.current = false;
       }
     },
@@ -274,6 +294,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
   const startRandomAdJingle = useCallback(() => {
     const picked = pickRandomJingle();
     if (!picked) return false;
+    claimAudioPlayback(GLOBAL_RADIO_SOURCE_ID);
     if (ytIframeRef.current) sendYouTubeAudioCommand(ytIframeRef.current, 'pauseVideo');
     setErrorMessage('');
     setGdriveFallbackUrl(null);
@@ -336,6 +357,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
         el.pause();
         setPlaying(false);
       } else {
+        claimAudioPlayback(GLOBAL_RADIO_SOURCE_ID);
         if (!hasPlayedIntroRef.current && effectsEnabled) {
           hasPlayedIntroRef.current = true;
           playRadioStationIntro();
@@ -368,6 +390,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    claimAudioPlayback(GLOBAL_RADIO_SOURCE_ID);
     if (!hasPlayedIntroRef.current && effectsEnabled) {
       hasPlayedIntroRef.current = true;
       playRadioStationIntro();
@@ -642,7 +665,11 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       {/* Persistent Global Audio Engine (continues seamlessly across page navigations) */}
       <audio
         ref={audioRef}
+        data-audio-source-id={GLOBAL_RADIO_SOURCE_ID}
         preload="none"
+        onPlay={() => {
+          claimAudioPlayback(GLOBAL_RADIO_SOURCE_ID);
+        }}
         onTimeUpdate={(e) => {
           if (modeRef.current === 'archive') {
             setCurrentTime(e.currentTarget.currentTime || 0);

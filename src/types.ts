@@ -152,6 +152,8 @@ export interface PlatformSettings {
   bg_pages: string;
   bg_cards: string;
   bg_work_detail: string;
+  bg_header: string;
+  bg_footer: string;
   font_family: string;
   heading_font_family: string;
   text_color: string;
@@ -491,6 +493,7 @@ export interface RadioRequestItem {
 
 export interface HonorRollEntry {
   student_name: string;
+  student_avatar_url?: string;
   grade_level: string;
   class_section: string;
   works_count: number;
@@ -506,6 +509,7 @@ export interface StudentPortfolioResponse {
   honorRoll: HonorRollEntry[];
   student?: {
     student_name: string;
+    student_avatar_url?: string;
     grade_level: string;
     class_section: string;
     works_count: number;

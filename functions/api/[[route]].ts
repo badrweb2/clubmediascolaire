@@ -2611,6 +2611,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
       string,
       {
         student_name: string;
+        student_avatar_url: string;
         grade_level: string;
         class_section: string;
         works_count: number;
@@ -2630,6 +2631,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
       if (!bucket) {
         bucket = {
           student_name: key,
+          student_avatar_url: w.student_avatar_url || '',
           grade_level: showGrade ? w.grade_level : '',
           class_section: showGrade ? w.class_section : '',
           works_count: 0,
@@ -2645,6 +2647,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
       bucket.works_count += 1;
       bucket.total_views += Number(w.views_count || 0);
       bucket.total_likes += Number(w.likes_count || 0);
+      if (!bucket.student_avatar_url && w.student_avatar_url) bucket.student_avatar_url = w.student_avatar_url;
       if (!bucket.latest_thumbnail && w.thumbnail_url) bucket.latest_thumbnail = w.thumbnail_url;
       if (showGrade && !bucket.grade_level && w.grade_level) bucket.grade_level = w.grade_level;
       if (showGrade && !bucket.class_section && w.class_section) bucket.class_section = w.class_section;
@@ -2662,6 +2665,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
       )
       .map((b) => ({
         student_name: b.student_name,
+        student_avatar_url: b.student_avatar_url,
         grade_level: b.grade_level,
         class_section: b.class_section,
         works_count: b.works_count,
@@ -2680,6 +2684,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
       student: requestedBucket
         ? {
             student_name: requestedBucket.student_name,
+            student_avatar_url: requestedBucket.student_avatar_url,
             grade_level: requestedBucket.grade_level,
             class_section: requestedBucket.class_section,
             works_count: requestedBucket.works_count,

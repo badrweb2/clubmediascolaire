@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -18,6 +18,7 @@ import {
   Images,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
+import { claimAudioPlayback, registerAudioController } from '../lib/audioCoordination.ts';
 import type { ContentType, ExtraMediaItem, GalleryLayoutMode, SourceMethod } from '../types.ts';
 import {
   CONTENT_TYPE_LABELS,
@@ -83,6 +84,7 @@ export function AudioRadioPlayer({
   const { settings, globalAudioIntros } = useApp();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const autoContinueRef = useRef(false);
+  const sourceId = `audio-player-${useId()}`;
 
   const explicitIntro = (introSrc || '').trim();
   const globalCandidateUrls = React.useMemo(() => {
@@ -141,18 +143,29 @@ export function AudioRadioPlayer({
   }, [resolvedThumb]);
 
   useEffect(() => {
+    return registerAudioController(sourceId, () => {
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+      }
+      autoContinueRef.current = false;
+      setPlaying(false);
+    });
+  }, [sourceId]);
+
+  useEffect(() => {
     const el = audioRef.current;
     if (!el || !activeSrc) return;
     el.playbackRate = rate;
     el.muted = muted;
     if (autoContinueRef.current) {
       autoContinueRef.current = false;
+      claimAudioPlayback(sourceId);
       el.load();
       el.play()
         .then(() => setPlaying(true))
         .catch(() => setPlaying(false));
     }
-  }, [activeSrc, phase]);
+  }, [activeSrc, phase, sourceId]);
 
   const togglePlay = async () => {
     const el = audioRef.current;
@@ -161,6 +174,7 @@ export function AudioRadioPlayer({
       el.pause();
       setPlaying(false);
     } else {
+      claimAudioPlayback(sourceId);
       try {
         el.playbackRate = rate;
         await el.play();
@@ -256,8 +270,10 @@ export function AudioRadioPlayer({
     >
       <audio
         ref={audioRef}
+        data-audio-source-id={sourceId}
         src={activeSrc}
         preload="metadata"
+        onPlay={() => claimAudioPlayback(sourceId)}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) => {
           setDuration(e.currentTarget.duration || 0);
@@ -1199,6 +1215,7 @@ export function MediaPlayer({
               controls
               playsInline
               preload="metadata"
+              onPlay={() => claimAudioPlayback(`video-${title}`)}
               onError={() => setVideoError(true)}
               className="w-full aspect-video max-h-[600px] bg-black"
             />

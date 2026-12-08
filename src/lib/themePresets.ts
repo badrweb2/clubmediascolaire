@@ -319,11 +319,280 @@ export const THEME_BANK: SiteThemePreset[] = [
   },
 ];
 
+export interface BackgroundPatternPreset {
+  id: string;
+  name: string;
+  category: 'moroccan' | 'academic' | 'kids' | 'modern';
+  description: string;
+  defaultBg: string;
+  defaultAccent: string;
+}
+
+export const PATTERN_BANK: BackgroundPatternPreset[] = [
+  {
+    id: 'zellige-star',
+    name: 'زليج مغربي هندسي',
+    category: 'moroccan',
+    description: 'نجمة ثمانية مغربية ناعمة تضفي طابعاً أصيلاً ومريحاً للعين.',
+    defaultBg: '#FFFDF8',
+    defaultAccent: '#B45309',
+  },
+  {
+    id: 'arabesque-arch',
+    name: 'أقواس وأرابيسك تراثي',
+    category: 'moroccan',
+    description: 'زخرفة أقواس تقليدية متداخلة تناسب الصفحات والبطاقات التربوية.',
+    defaultBg: '#FFF5F6',
+    defaultAccent: '#9F1239',
+  },
+  {
+    id: 'dots-academy',
+    name: 'نقاط أكاديمية ناعمة',
+    category: 'academic',
+    description: 'شبكة نقطية هادئة تبرز النصوص والوسائط بأناقة حديثة.',
+    defaultBg: '#F8FAFC',
+    defaultAccent: '#1E40AF',
+  },
+  {
+    id: 'grid-notebook',
+    name: 'مربعات دفتر التلميذ',
+    category: 'academic',
+    description: 'سطور ومربعات مدرسية رقيقة تلائم المشاريع والبحوث والعلوم.',
+    defaultBg: '#F8FAFC',
+    defaultAccent: '#0284C7',
+  },
+  {
+    id: 'diagonal-waves',
+    name: 'خطوط هندسية مائلة',
+    category: 'modern',
+    description: 'خطوط مائلة خفيفة بتباين ناعم للعروض والترويسة والبطاقات.',
+    defaultBg: '#F0FDF4',
+    defaultAccent: '#047857',
+  },
+  {
+    id: 'confetti-kids',
+    name: 'أشكال إبداعية للأطفال',
+    category: 'kids',
+    description: 'نجوم ودوائر ومثلثات رقيقة تحفّز الإبداع في أنشطة الصغار.',
+    defaultBg: '#FFF7ED',
+    defaultAccent: '#EA580C',
+  },
+  {
+    id: 'diamond-mosaic',
+    name: 'فسيفساء معينات لؤلؤية',
+    category: 'moroccan',
+    description: 'شبكة معينات متناسقة تمنح الصفحات والبطاقات فخامة هادئة.',
+    defaultBg: '#F5F3FF',
+    defaultAccent: '#7C3AED',
+  },
+  {
+    id: 'rings-radio',
+    name: 'موجات دوائر متداخلة',
+    category: 'modern',
+    description: 'أقواس وموجات دائرية مستوحاة من البث الصوتي والإذاعي.',
+    defaultBg: '#EFF6FF',
+    defaultAccent: '#0369A1',
+  },
+];
+
+export interface ColorSchemeBankItem {
+  id: string;
+  name: string;
+  category: 'solid' | 'gradient';
+  value: string;
+  swatch: [string, string];
+}
+
+export const COLOR_SCHEME_BANK: ColorSchemeBankItem[] = [
+  {
+    id: 'scheme-ivory-white',
+    name: 'أبيض لؤلؤي ناصع',
+    category: 'solid',
+    value: '#FFFFFF',
+    swatch: ['#FFFFFF', '#E2E8F0'],
+  },
+  {
+    id: 'scheme-academic-slate',
+    name: 'رمادي أكاديمي هادئ',
+    category: 'solid',
+    value: '#F8FAFC',
+    swatch: ['#F8FAFC', '#1E40AF'],
+  },
+  {
+    id: 'scheme-azure-tint',
+    name: 'أزرق سماوي لطيف',
+    category: 'solid',
+    value: '#EFF6FF',
+    swatch: ['#EFF6FF', '#1D4ED8'],
+  },
+  {
+    id: 'scheme-emerald-mint',
+    name: 'أخضر تربوي منعش',
+    category: 'solid',
+    value: '#ECFDF5',
+    swatch: ['#ECFDF5', '#047857'],
+  },
+  {
+    id: 'scheme-warm-cream',
+    name: 'ورقي دافئ مريح',
+    category: 'solid',
+    value: '#FFFBEB',
+    swatch: ['#FFFBEB', '#B45309'],
+  },
+  {
+    id: 'scheme-heritage-rose',
+    name: 'وردي تراثي ناعم',
+    category: 'solid',
+    value: '#FFF1F2',
+    swatch: ['#FFF1F2', '#9F1239'],
+  },
+  {
+    id: 'scheme-violet-mist',
+    name: 'بنفسجي إبداعي هادئ',
+    category: 'solid',
+    value: '#F5F3FF',
+    swatch: ['#F5F3FF', '#7C3AED'],
+  },
+  {
+    id: 'scheme-grad-ocean',
+    name: 'تدرج المحيط والأفق',
+    category: 'gradient',
+    value: 'linear-gradient(135deg, #eff6ff 0%, #e0f2fe 50%, #f8fafc 100%)',
+    swatch: ['#EFF6FF', '#0284C7'],
+  },
+  {
+    id: 'scheme-grad-oasis',
+    name: 'تدرج واحة النخيل',
+    category: 'gradient',
+    value: 'linear-gradient(135deg, #ecfdf5 0%, #dcfce7 48%, #f0fdfa 100%)',
+    swatch: ['#ECFDF5', '#059669'],
+  },
+  {
+    id: 'scheme-grad-golden',
+    name: 'تدرج ذهبي دافئ',
+    category: 'gradient',
+    value: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 52%, #fff7ed 100%)',
+    swatch: ['#FFFBEB', '#D97706'],
+  },
+  {
+    id: 'scheme-grad-sunset',
+    name: 'تدرج شفق الإبداع',
+    category: 'gradient',
+    value: 'linear-gradient(135deg, #fdf2f8 0%, #f5f3ff 50%, #eff6ff 100%)',
+    swatch: ['#FDF2F8', '#7C3AED'],
+  },
+  {
+    id: 'scheme-grad-pearl-card',
+    name: 'تدرج لؤلؤي للبطاقات',
+    category: 'gradient',
+    value: 'linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%)',
+    swatch: ['#FFFFFF', '#CBD5E1'],
+  },
+];
+
+const PATTERN_BY_ID = new Map(PATTERN_BANK.map((p) => [p.id, p]));
+
+export interface ParsedPatternBackground {
+  patternId: string;
+  bgColor: string;
+  accentColor: string;
+}
+
+export function parsePatternBackgroundValue(raw: string): ParsedPatternBackground | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('pattern:')) return null;
+  const parts = trimmed.split(':');
+  const patternId = (parts[1] || '').trim();
+  const preset = PATTERN_BY_ID.get(patternId);
+  if (!preset) return null;
+
+  const rawBg = (parts[2] || '').trim();
+  const rawAccent = (parts[3] || '').trim();
+  if (rawBg && !/^#[0-9a-fA-F]{6}$/.test(rawBg)) return null;
+  if (rawAccent && !/^#[0-9a-fA-F]{6}$/.test(rawAccent)) return null;
+
+  return {
+    patternId,
+    bgColor: (rawBg || preset.defaultBg).toUpperCase(),
+    accentColor: (rawAccent || preset.defaultAccent).toUpperCase(),
+  };
+}
+
+export function buildPatternBackgroundToken(
+  patternId: string,
+  bgColor?: string,
+  accentColor?: string
+): string {
+  const preset = PATTERN_BY_ID.get(patternId) || PATTERN_BANK[0];
+  const safeBg = bgColor && /^#[0-9a-fA-F]{6}$/.test(bgColor.trim()) ? bgColor.trim().toUpperCase() : preset.defaultBg;
+  const safeAccent =
+    accentColor && /^#[0-9a-fA-F]{6}$/.test(accentColor.trim())
+      ? accentColor.trim().toUpperCase()
+      : preset.defaultAccent;
+  return `pattern:${preset.id}:${safeBg}:${safeAccent}`;
+}
+
+function buildPatternSvgTile(
+  parsed: ParsedPatternBackground,
+  isCard?: boolean
+): { svg: string; size: string } {
+  const strokeOpacity = isCard ? '0.09' : '0.12';
+  const fillOpacity = isCard ? '0.06' : '0.09';
+  const c = parsed.accentColor;
+
+  switch (parsed.patternId) {
+    case 'zellige-star':
+      return {
+        size: '64px 64px',
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><g fill="none" stroke="${c}" stroke-opacity="${strokeOpacity}" stroke-width="1.2"><polygon points="32,4 39,25 60,32 39,39 32,60 25,39 4,32 25,25"/><rect x="14" y="14" width="36" height="36" transform="rotate(45 32 32)"/><circle cx="32" cy="32" r="5" fill="${c}" fill-opacity="${fillOpacity}"/></g></svg>`,
+      };
+    case 'arabesque-arch':
+      return {
+        size: '56px 56px',
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56"><g fill="none" stroke="${c}" stroke-opacity="${strokeOpacity}" stroke-width="1.25"><path d="M0 28 C14 6, 42 6, 56 28"/><path d="M0 56 C14 34, 42 34, 56 56"/><path d="M28 0 C14 14, 14 42, 28 56"/><circle cx="28" cy="28" r="3" fill="${c}" fill-opacity="${fillOpacity}"/></g></svg>`,
+      };
+    case 'dots-academy':
+      return {
+        size: '24px 24px',
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="6" cy="6" r="1.4" fill="${c}" fill-opacity="${strokeOpacity}"/><circle cx="18" cy="18" r="1.4" fill="${c}" fill-opacity="${strokeOpacity}"/></svg>`,
+      };
+    case 'grid-notebook':
+      return {
+        size: '32px 32px',
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M32 0H0V32" fill="none" stroke="${c}" stroke-opacity="${strokeOpacity}" stroke-width="1"/></svg>`,
+      };
+    case 'diagonal-waves':
+      return {
+        size: '28px 28px',
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><path d="M-7 21L21 -7M0 28L28 0M7 35L35 7" fill="none" stroke="${c}" stroke-opacity="${strokeOpacity}" stroke-width="1.2"/></svg>`,
+      };
+    case 'confetti-kids':
+      return {
+        size: '72px 72px',
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72"><g fill="none" stroke="${c}" stroke-opacity="${strokeOpacity}" stroke-width="1.4"><circle cx="16" cy="18" r="4.5"/><polygon points="52,12 58,22 46,22"/><rect x="14" y="48" width="8" height="8" rx="1.5" transform="rotate(20 18 52)"/><path d="M52 46 L54 51 L59 53 L54 55 L52 60 L50 55 L45 53 L50 51 Z" fill="${c}" fill-opacity="${fillOpacity}"/></g></svg>`,
+      };
+    case 'diamond-mosaic':
+      return {
+        size: '40px 40px',
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40"><path d="M20 2 L38 20 L20 38 L2 20 Z" fill="none" stroke="${c}" stroke-opacity="${strokeOpacity}" stroke-width="1.15"/><circle cx="20" cy="20" r="2.2" fill="${c}" fill-opacity="${fillOpacity}"/></svg>`,
+      };
+    case 'rings-radio':
+    default:
+      return {
+        size: '48px 48px',
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48"><g fill="none" stroke="${c}" stroke-opacity="${strokeOpacity}" stroke-width="1.15"><circle cx="24" cy="24" r="10"/><circle cx="24" cy="24" r="19"/><circle cx="0" cy="0" r="10"/><circle cx="48" cy="48" r="10"/></g></svg>`,
+      };
+  }
+}
+
 export function isSafeBackgroundValue(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return true;
   if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed)) return true;
   if (/^(linear|radial)-gradient\([^;{}<>]*\)$/i.test(trimmed) && !/url\s*\(/i.test(trimmed)) {
+    return true;
+  }
+  if (parsePatternBackgroundValue(trimmed) !== null) {
     return true;
   }
   return isSafeUrl(trimmed);
@@ -334,6 +603,14 @@ export function normalizeBackgroundValue(raw: string): string {
   if (!trimmed) return '';
   if (trimmed.startsWith('#') || /^(linear|radial)-gradient\(/i.test(trimmed)) {
     return trimmed;
+  }
+  const parsedPattern = parsePatternBackgroundValue(trimmed);
+  if (parsedPattern) {
+    return buildPatternBackgroundToken(
+      parsedPattern.patternId,
+      parsedPattern.bgColor,
+      parsedPattern.accentColor
+    );
   }
   return normalizeImageUrl(trimmed);
 }
@@ -351,6 +628,17 @@ export function resolveBackgroundStyle(
   if (/^(linear|radial)-gradient\(/i.test(trimmed)) {
     return { backgroundImage: trimmed };
   }
+  const parsedPattern = parsePatternBackgroundValue(trimmed);
+  if (parsedPattern) {
+    const tile = buildPatternSvgTile(parsedPattern, options?.isCard);
+    return {
+      backgroundColor: parsedPattern.bgColor,
+      backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(tile.svg)}")`,
+      backgroundRepeat: 'repeat',
+      backgroundSize: tile.size,
+    };
+  }
+
   const normalizedUrl = normalizeImageUrl(trimmed);
   if (!isSafeUrl(normalizedUrl)) return undefined;
 

@@ -2,12 +2,14 @@ import React from 'react';
 import { ExternalLink, Info } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import { isSafeUrl, normalizeImageUrl } from '../lib/mediaUtils.ts';
+import { resolveBackgroundStyle } from '../lib/themePresets.ts';
 import { parseSocialLinksJson } from '../lib/settingsDefaults.ts';
 import { SocialBrandIcon, getSocialBrandColor } from './SocialBrandIcon.tsx';
 
 export function VisitorFooter() {
   const { navigate, settings } = useApp();
   const accentColor = settings.primary_color || '#1E40AF';
+  const footerBgStyle = resolveBackgroundStyle(settings.bg_footer, { isCard: true });
   const socialLinks = parseSocialLinksJson(settings.social_links_json).filter((s) => s.enabled);
 
   const footerSections = [
@@ -24,7 +26,7 @@ export function VisitorFooter() {
   ];
 
   return (
-    <footer className="bg-white border-t border-slate-200 mt-20">
+    <footer style={footerBgStyle} className="bg-white border-t border-slate-200 mt-20">
       <div className="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-10 border-b border-slate-200">
           <div className="md:col-span-5 space-y-4">

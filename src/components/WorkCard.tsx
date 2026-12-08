@@ -182,7 +182,7 @@ export function WorkCard({ item }: { item: WorkItem }) {
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  navigate(`/student?name=${encodeURIComponent(item.student_name.trim())}`);
+                  navigate(`/student?name=${encodeURIComponent(item.student_name.trim())}&workId=${item.id}`);
                 }}
                 title="عرض ملف التلميذ المبدع"
                 className="truncate text-right font-medium text-slate-700 hover:text-[#1E40AF] hover:underline cursor-pointer"

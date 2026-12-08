@@ -91,7 +91,10 @@ import {
 } from '../../lib/settingsDefaults.ts';
 import {
   BACKGROUND_BANK,
+  buildPatternBackgroundToken,
+  COLOR_SCHEME_BANK,
   normalizeBackgroundValue,
+  PATTERN_BANK,
   resolveBackgroundStyle,
   resolveFontFamilyStack,
   THEME_BANK,
@@ -173,7 +176,14 @@ const INTERNAL_ROUTE_OPTIONS = [
   { value: '/about', label: 'حول المنصة' },
 ];
 
-type BackgroundFieldKey = 'bg_site' | 'bg_home' | 'bg_pages' | 'bg_cards' | 'bg_work_detail';
+type BackgroundFieldKey =
+  | 'bg_site'
+  | 'bg_home'
+  | 'bg_pages'
+  | 'bg_cards'
+  | 'bg_work_detail'
+  | 'bg_header'
+  | 'bg_footer';
 
 const BACKGROUND_FIELDS: Array<{
   key: BackgroundFieldKey;
@@ -203,13 +213,25 @@ const BACKGROUND_FIELDS: Array<{
     key: 'bg_cards',
     label: 'خلفية البطاقات',
     shortLabel: 'البطاقات',
-    hint: 'خلفية بطاقات الإنتاجات والمشاريع في المعرض والرئيسية.',
+    hint: 'خلفية بطاقات الإنتاجات والمشاريع في المعرض والرئيسية ولوحة الشرف.',
   },
   {
     key: 'bg_work_detail',
     label: 'خلفية صفحة عرض الموضوع',
     shortLabel: 'المواضيع',
     hint: 'تُطبق على صفحة عرض المشغل وتفاصيل كل موضوع.',
+  },
+  {
+    key: 'bg_header',
+    label: 'خلفية الترويسة والقائمة العلوية',
+    shortLabel: 'الترويسة',
+    hint: 'تُطبق على الشريط العلوي وشريط التنقل الرئيسي للمنصة.',
+  },
+  {
+    key: 'bg_footer',
+    label: 'خلفية التذييل السفلي',
+    shortLabel: 'التذييل',
+    hint: 'تُطبق على تذييل المنصة وروابط الأقسام والتواصل بالأسفل.',
   },
 ];
 
@@ -273,9 +295,18 @@ export function AdminSettingsPage() {
     null
   );
 
-  // Copy feedback for background bank & theme filter
+  // Copy feedback for background bank, studio & theme filter
   const [copiedBgId, setCopiedBgId] = useState<string | null>(null);
   const [themeCategoryFilter, setThemeCategoryFilter] = useState<'all' | 'kids' | 'educational' | 'classic'>('all');
+  const [bgStudioTab, setBgStudioTab] = useState<'url' | 'colors' | 'patterns'>('patterns');
+  const [bgStudioTarget, setBgStudioTarget] = useState<BackgroundFieldKey | 'cards_and_pages'>('bg_cards');
+  const [customBgUrlInput, setCustomBgUrlInput] = useState('');
+  const [patternSelectedId, setPatternSelectedId] = useState<string>(PATTERN_BANK[0].id);
+  const [patternBgHex, setPatternBgHex] = useState<string>(PATTERN_BANK[0].defaultBg);
+  const [patternAccentHex, setPatternAccentHex] = useState<string>(PATTERN_BANK[0].defaultAccent);
+  const [gradStartHex, setGradStartHex] = useState('#EFF6FF');
+  const [gradEndHex, setGradEndHex] = useState('#FFFBEB');
+  const [gradAngle, setGradAngle] = useState<'135deg' | '180deg' | '90deg'>('135deg');
 
   // New custom nav button builder
   const [newNavLabel, setNewNavLabel] = useState('');
@@ -515,6 +546,8 @@ export function AdminSettingsPage() {
         bg_pages: normalizeBackgroundValue(merged.bg_pages),
         bg_cards: normalizeBackgroundValue(merged.bg_cards),
         bg_work_detail: normalizeBackgroundValue(merged.bg_work_detail),
+        bg_header: normalizeBackgroundValue(merged.bg_header || ''),
+        bg_footer: normalizeBackgroundValue(merged.bg_footer || ''),
         about_faq_json: JSON.stringify(cleanedFaq),
         hidden_nav_keys_json: JSON.stringify(hiddenNavKeys),
         custom_nav_items_json: JSON.stringify(customNavItems),
@@ -572,12 +605,26 @@ export function AdminSettingsPage() {
   };
 
   const handleCopyBgLink = async (id: string, value: string) => {
+    const clean = (value || '').trim();
+    if (!clean) return;
+    const fullValue =
+      clean.startsWith('/') && typeof window !== 'undefined'
+        ? `${window.location.origin}${clean}`
+        : clean;
     try {
-      const fullValue =
-        value.startsWith('/') && typeof window !== 'undefined'
-          ? `${window.location.origin}${value}`
-          : value;
-      await navigator.clipboard.writeText(fullValue);
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(fullValue);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = fullValue;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
       setCopiedBgId(id);
       setTimeout(() => setCopiedBgId((prev) => (prev === id ? null : prev)), 1800);
     } catch {
@@ -585,8 +632,17 @@ export function AdminSettingsPage() {
     }
   };
 
-  const handleApplyBackgroundTarget = (field: BackgroundFieldKey, value: string, label: string) => {
-    setForm((prev) => ({ ...prev, [field]: value }));
+  const handleApplyBackgroundTarget = (
+    field: BackgroundFieldKey | 'cards_and_pages',
+    value: string,
+    label: string
+  ) => {
+    const normalized = normalizeBackgroundValue(value);
+    if (field === 'cards_and_pages') {
+      setForm((prev) => ({ ...prev, bg_cards: normalized, bg_pages: normalized }));
+    } else {
+      setForm((prev) => ({ ...prev, [field]: normalized }));
+    }
     setFeedback({
       type: 'success',
       text: `تم اختيار «${label}» في خانة الخلفية. اضغط «حفظ جميع الإعدادات» بالأسفل لتطبيقه نهائياً للزوار.`,
@@ -1271,46 +1327,75 @@ export function AdminSettingsPage() {
                   </div>
                 </section>
 
-                {/* Granular Backgrounds Control */}
-                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                {/* Granular Backgrounds Control + Integrated Pattern / Color / URL Studio */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
                   <div>
                     <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
                       <ImageIcon className="w-5 h-5 text-[#1E40AF]" />
-                      <span>أنظمة التحكم في الخلفيات</span>
+                      <span>أنظمة التحكم في الخلفيات والألوان والزخارف</span>
                     </h2>
                     <p className="text-xs text-slate-500 mt-1">
-                      تعديل مستقل لخلفية الموقع العام، الصفحة الرئيسية، الصفحات، البطاقات، وصفحة عرض الموضوع (يدعم لون Hex مثل #F8FAFC، تدرج CSS، أو رابط صورة / Google Drive).
+                      تعديل مستقل لخلفية الموقع العام، الصفحة الرئيسية، الصفحات، البطاقات، صفحات المواضيع، الترويسة والتذييل — مع إمكانية نسخ ولصق رابط خلفية صورة، وتطبيق أنظمة ألوان وتدرجات وزخارف مغربية وتعليمية.
                     </p>
                   </div>
 
+                  {/* Individual Target Slots with Copy & Quick Color */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {BACKGROUND_FIELDS.map((field) => {
-                      const currentVal = form[field.key];
+                      const currentVal = form[field.key] || '';
                       const previewCss = resolveBackgroundStyle(currentVal, {
-                        isCard: field.key === 'bg_cards',
+                        isCard: field.key === 'bg_cards' || field.key === 'bg_header' || field.key === 'bg_footer',
                       });
+                      const isHexColor = /^#[0-9a-fA-F]{6}$/.test(currentVal.trim());
+                      const isSlotCopied = copiedBgId === `slot-${field.key}`;
                       return (
                         <div
                           key={field.key}
-                          className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5"
+                          className={`p-4 rounded-xl border space-y-2.5 transition-colors ${
+                            bgStudioTarget === field.key
+                              ? 'border-blue-400 bg-blue-50/35'
+                              : 'border-slate-200 bg-slate-50/50'
+                          }`}
                         >
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <label className="text-xs font-bold text-slate-800">{field.label}</label>
-                            {currentVal && (
+                            <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => setForm((f) => ({ ...f, [field.key]: '' }))}
-                                className="text-[11px] text-rose-700 hover:underline cursor-pointer"
+                                onClick={() => setBgStudioTarget(field.key)}
+                                className={`text-[11px] font-semibold px-2 py-0.5 rounded border cursor-pointer transition-colors ${
+                                  bgStudioTarget === field.key
+                                    ? 'bg-[#1E40AF] text-white border-[#1E40AF]'
+                                    : 'bg-white text-[#1E40AF] border-blue-200 hover:bg-blue-50'
+                                }`}
                               >
-                                إعادة للافتراضي
+                                تخصيص بالاستوديو
                               </button>
-                            )}
+                              {currentVal && (
+                                <button
+                                  type="button"
+                                  onClick={() => setForm((f) => ({ ...f, [field.key]: '' }))}
+                                  className="text-[11px] text-rose-700 hover:underline cursor-pointer"
+                                >
+                                  إعادة للافتراضي
+                                </button>
+                              )}
+                            </div>
                           </div>
                           <p className="text-[11px] text-slate-500">{field.hint}</p>
-                          <div className="flex items-center gap-2.5">
+                          <div className="flex items-center gap-2">
                             <div
                               className="w-11 h-10 rounded-lg border border-slate-300 bg-white shrink-0"
                               style={previewCss}
+                            />
+                            <input
+                              type="color"
+                              value={isHexColor ? currentVal.trim() : '#F8FAFC'}
+                              onChange={(e) =>
+                                setForm((f) => ({ ...f, [field.key]: e.target.value.toUpperCase() }))
+                              }
+                              title="اختيار لون سريع"
+                              className="w-9 h-10 p-0.5 rounded-lg border border-slate-300 bg-white cursor-pointer shrink-0"
                             />
                             <input
                               type="text"
@@ -1319,13 +1404,560 @@ export function AdminSettingsPage() {
                               onChange={(e) =>
                                 setForm((f) => ({ ...f, [field.key]: e.target.value }))
                               }
-                              placeholder="#F8FAFC أو linear-gradient(...) أو رابط صورة..."
-                              className="flex-1 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                              placeholder="#F8FAFC أو pattern:... أو رابط صورة..."
+                              className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left"
                             />
+                            {currentVal && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopyBgLink(`slot-${field.key}`, currentVal)}
+                                title="نسخ رابط أو قيمة هذه الخلفية"
+                                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-slate-300 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                              >
+                                {isSlotCopied ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                    <span className="text-emerald-700">تم</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3.5 h-3.5" />
+                                    <span>نسخ</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
                     })}
+                  </div>
+
+                  {/* Integrated Studio: External URL / Color Schemes & Gradients / Patterns */}
+                  <div className="rounded-2xl border border-blue-200 bg-gradient-to-b from-blue-50/40 to-white p-4 sm:p-5 space-y-5">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+                      <div>
+                        <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                          <Sparkles className="w-4 h-4 text-[#1E40AF]" />
+                          <span>استوديو الخلفيات: رابط صورة، أنظمة ألوان، وزخارف للبطاقات والصفحات</span>
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          اختر المنطقة المستهدفة ثم صمّم أو انسخ رابط الخلفية أو نظام الألوان أو الزخرفة وطبّقها بنقرة واحدة.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-semibold text-slate-600 ml-1">الوجهة:</span>
+                        <select
+                          value={bgStudioTarget}
+                          onChange={(e) =>
+                            setBgStudioTarget(e.target.value as BackgroundFieldKey | 'cards_and_pages')
+                          }
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+                        >
+                          <option value="bg_cards">البطاقات فقط</option>
+                          <option value="bg_pages">الصفحات والأقسام فقط</option>
+                          <option value="cards_and_pages">البطاقات والصفحات معاً</option>
+                          <option value="bg_home">الصفحة الرئيسية</option>
+                          <option value="bg_work_detail">صفحة عرض الموضوع</option>
+                          <option value="bg_header">الترويسة والقائمة العلوية</option>
+                          <option value="bg_footer">التذييل السفلي</option>
+                          <option value="bg_site">الموقع العام بالكامل</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Studio Sub-tabs */}
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setBgStudioTab('patterns')}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                          bgStudioTab === 'patterns'
+                            ? 'bg-[#1E40AF] text-white border-[#1E40AF]'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>الزخارف والنقوش الفنية</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBgStudioTab('colors')}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                          bgStudioTab === 'colors'
+                            ? 'bg-[#1E40AF] text-white border-[#1E40AF]'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Palette className="w-3.5 h-3.5" />
+                        <span>أنظمة الألوان والتدرجات</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBgStudioTab('url')}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                          bgStudioTab === 'url'
+                            ? 'bg-[#1E40AF] text-white border-[#1E40AF]'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        <span>نسخ / لصق رابط خلفية (صورة أو Google Drive)</span>
+                      </button>
+                    </div>
+
+                    {/* Studio Tab 1: Decorative Patterns */}
+                    {bgStudioTab === 'patterns' && (() => {
+                      const activePatternToken = buildPatternBackgroundToken(
+                        patternSelectedId,
+                        patternBgHex,
+                        patternAccentHex
+                      );
+                      const activePatternPreset =
+                        PATTERN_BANK.find((p) => p.id === patternSelectedId) || PATTERN_BANK[0];
+                      const patternPagePreview = resolveBackgroundStyle(activePatternToken);
+                      const patternCardPreview = resolveBackgroundStyle(activePatternToken, { isCard: true });
+
+                      return (
+                        <div className="space-y-4">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            {PATTERN_BANK.map((pat) => {
+                              const sampleToken = buildPatternBackgroundToken(
+                                pat.id,
+                                pat.defaultBg,
+                                pat.defaultAccent
+                              );
+                              const sampleStyle = resolveBackgroundStyle(sampleToken);
+                              const selected = patternSelectedId === pat.id;
+                              return (
+                                <button
+                                  key={pat.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setPatternSelectedId(pat.id);
+                                    setPatternBgHex(pat.defaultBg);
+                                    setPatternAccentHex(pat.defaultAccent);
+                                  }}
+                                  className={`text-right rounded-xl border p-2.5 transition-all cursor-pointer ${
+                                    selected
+                                      ? 'border-[#1E40AF] ring-2 ring-[#1E40AF]/20 bg-blue-50/40'
+                                      : 'border-slate-200 bg-white hover:border-slate-300'
+                                  }`}
+                                >
+                                  <div
+                                    className="h-16 w-full rounded-lg border border-slate-200 mb-2"
+                                    style={sampleStyle}
+                                  />
+                                  <div className="text-xs font-bold text-slate-900 truncate">
+                                    {pat.name}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
+                                    {pat.description}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {/* Pattern Color Customizer + Live Card/Page Preview */}
+                          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch bg-white border border-slate-200 rounded-xl p-4">
+                            <div className="lg:col-span-7 space-y-3">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div className="space-y-1.5">
+                                  <label className="block text-xs font-semibold text-slate-700">
+                                    لون أرضية الخلفية
+                                  </label>
+                                  <div className="flex items-center gap-2">
+                                    <input
+                                      type="color"
+                                      value={patternBgHex}
+                                      onChange={(e) => setPatternBgHex(e.target.value.toUpperCase())}
+                                      className="w-10 h-9 p-0.5 rounded-lg border border-slate-300 cursor-pointer"
+                                    />
+                                    <input
+                                      type="text"
+                                      dir="ltr"
+                                      value={patternBgHex}
+                                      onChange={(e) => setPatternBgHex(e.target.value)}
+                                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono text-left"
+                                    />
+                                  </div>
+                                </div>
+                                <div className="space-y-1.5">
+                                  <label className="block text-xs font-semibold text-slate-700">
+                                    لون الزخرفة والنقش
+                                  </label>
+                                  <div className="flex items-center gap-2">
+                                    <input
+                                      type="color"
+                                      value={patternAccentHex}
+                                      onChange={(e) => setPatternAccentHex(e.target.value.toUpperCase())}
+                                      className="w-10 h-9 p-0.5 rounded-lg border border-slate-300 cursor-pointer"
+                                    />
+                                    <input
+                                      type="text"
+                                      dir="ltr"
+                                      value={patternAccentHex}
+                                      onChange={(e) => setPatternAccentHex(e.target.value)}
+                                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono text-left"
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                  type="text"
+                                  readOnly
+                                  dir="ltr"
+                                  value={activePatternToken}
+                                  className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-mono text-slate-600 text-left"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyBgLink('studio-pattern-code', activePatternToken)}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                >
+                                  {copiedBgId === 'studio-pattern-code' ? (
+                                    <>
+                                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                      <span className="text-emerald-700">تم نسخ الكود</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3.5 h-3.5" />
+                                      <span>نسخ كود الزخرفة</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleApplyBackgroundTarget(
+                                      bgStudioTarget,
+                                      activePatternToken,
+                                      `زخرفة: ${activePatternPreset.name}`
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1E40AF] text-white text-xs font-bold hover:bg-[#1E3A8A] cursor-pointer"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>تطبيق على الوجهة المحددة</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleApplyBackgroundTarget(
+                                      'cards_and_pages',
+                                      activePatternToken,
+                                      `زخرفة للبطاقات والصفحات: ${activePatternPreset.name}`
+                                    )
+                                  }
+                                  className="px-2.5 py-2 rounded-lg bg-blue-50 text-[#1E40AF] border border-blue-200 text-[11px] font-semibold hover:bg-blue-100 cursor-pointer"
+                                >
+                                  تطبيق على البطاقات والصفحات
+                                </button>
+                                {BACKGROUND_FIELDS.map((target) => (
+                                  <button
+                                    key={target.key}
+                                    type="button"
+                                    onClick={() =>
+                                      handleApplyBackgroundTarget(
+                                        target.key,
+                                        activePatternToken,
+                                        `زخرفة: ${activePatternPreset.name}`
+                                      )
+                                    }
+                                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] text-slate-700 cursor-pointer"
+                                  >
+                                    {target.shortLabel}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="lg:col-span-5 rounded-xl border border-slate-200 p-4 flex flex-col justify-center gap-2.5" style={patternPagePreview}>
+                              <span className="text-[11px] font-bold text-slate-700">معاينة الصفحة والبطاقة:</span>
+                              <div
+                                style={patternCardPreview}
+                                className="rounded-xl border border-slate-300/80 p-3 shadow-xs space-y-1"
+                              >
+                                <div className="text-xs font-bold text-slate-900">
+                                  بطاقة مثال — {activePatternPreset.name}
+                                </div>
+                                <p className="text-[11px] text-slate-600">
+                                  هكذا تبدو البطاقة والنصوص فوق هذه الزخرفة التربوية.
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Studio Tab 2: Color Schemes & Gradients */}
+                    {bgStudioTab === 'colors' && (() => {
+                      const customGradient = `linear-gradient(${gradAngle}, ${gradStartHex} 0%, ${gradEndHex} 100%)`;
+                      return (
+                        <div className="space-y-4">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            {COLOR_SCHEME_BANK.map((scheme) => {
+                              const isCopied = copiedBgId === `scheme-${scheme.id}`;
+                              return (
+                                <div
+                                  key={scheme.id}
+                                  className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5"
+                                >
+                                  <div className="flex items-center gap-2.5">
+                                    <div
+                                      className="w-12 h-10 rounded-lg border border-slate-300 shrink-0"
+                                      style={resolveBackgroundStyle(scheme.value)}
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="text-xs font-bold text-slate-900 truncate">
+                                        {scheme.name}
+                                      </div>
+                                      <div className="text-[10px] font-mono text-slate-500 truncate" dir="ltr">
+                                        {scheme.value}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyBgLink(`scheme-${scheme.id}`, scheme.value)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                    >
+                                      {isCopied ? (
+                                        <>
+                                          <Check className="w-3 h-3 text-emerald-600" />
+                                          <span className="text-emerald-700">تم النسخ</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="w-3 h-3" />
+                                          <span>نسخ القيمة</span>
+                                        </>
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleApplyBackgroundTarget(bgStudioTarget, scheme.value, scheme.name)
+                                      }
+                                      className="px-2.5 py-1 rounded-lg bg-[#1E40AF] text-white text-[11px] font-semibold hover:bg-[#1E3A8A] cursor-pointer"
+                                    >
+                                      تطبيق على الوجهة
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Custom 2-color Gradient Builder */}
+                          <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+                            <div className="text-xs font-bold text-slate-800">
+                              منشئ تدرج لوني مخصص (Custom Gradient)
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs text-slate-600 shrink-0">اللون 1:</span>
+                                <input
+                                  type="color"
+                                  value={gradStartHex}
+                                  onChange={(e) => setGradStartHex(e.target.value.toUpperCase())}
+                                  className="w-9 h-9 p-0.5 rounded border border-slate-300 cursor-pointer"
+                                />
+                                <input
+                                  type="text"
+                                  dir="ltr"
+                                  value={gradStartHex}
+                                  onChange={(e) => setGradStartHex(e.target.value)}
+                                  className="flex-1 px-2 py-1.5 rounded border border-slate-300 text-xs font-mono text-left"
+                                />
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs text-slate-600 shrink-0">اللون 2:</span>
+                                <input
+                                  type="color"
+                                  value={gradEndHex}
+                                  onChange={(e) => setGradEndHex(e.target.value.toUpperCase())}
+                                  className="w-9 h-9 p-0.5 rounded border border-slate-300 cursor-pointer"
+                                />
+                                <input
+                                  type="text"
+                                  dir="ltr"
+                                  value={gradEndHex}
+                                  onChange={(e) => setGradEndHex(e.target.value)}
+                                  className="flex-1 px-2 py-1.5 rounded border border-slate-300 text-xs font-mono text-left"
+                                />
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs text-slate-600 shrink-0">الاتجاه:</span>
+                                <select
+                                  value={gradAngle}
+                                  onChange={(e) =>
+                                    setGradAngle(e.target.value as '135deg' | '180deg' | '90deg')
+                                  }
+                                  className="flex-1 px-2.5 py-1.5 rounded border border-slate-300 text-xs bg-white"
+                                >
+                                  <option value="135deg">قطري مائل (135°)</option>
+                                  <option value="180deg">عمودي (أعلى إلى أسفل)</option>
+                                  <option value="90deg">أفقي (يمين إلى يسار)</option>
+                                </select>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                              <div
+                                className="w-16 h-9 rounded-lg border border-slate-300 shrink-0"
+                                style={{ backgroundImage: customGradient }}
+                              />
+                              <input
+                                type="text"
+                                readOnly
+                                dir="ltr"
+                                value={customGradient}
+                                className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-mono text-slate-600 text-left"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleCopyBgLink('studio-custom-grad', customGradient)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                              >
+                                {copiedBgId === 'studio-custom-grad' ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                    <span className="text-emerald-700">تم النسخ</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3.5 h-3.5" />
+                                    <span>نسخ التدرج</span>
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleApplyBackgroundTarget(
+                                    bgStudioTarget,
+                                    customGradient,
+                                    'تدرج لوني مخصص'
+                                  )
+                                }
+                                className="px-3.5 py-1.5 rounded-lg bg-[#1E40AF] text-white text-xs font-bold hover:bg-[#1E3A8A] cursor-pointer"
+                              >
+                                تطبيق التدرج
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Studio Tab 3: Custom Image URL Copy / Paste & Apply */}
+                    {bgStudioTab === 'url' && (() => {
+                      const trimmedBgUrl = customBgUrlInput.trim();
+                      const normalizedBgUrl = trimmedBgUrl ? normalizeBackgroundValue(trimmedBgUrl) : '';
+                      const isValidBgUrl = Boolean(normalizedBgUrl && isSafeUrl(normalizedBgUrl));
+                      const urlPreviewStyle = isValidBgUrl
+                        ? resolveBackgroundStyle(normalizedBgUrl, {
+                            isCard: bgStudioTarget === 'bg_cards',
+                          })
+                        : undefined;
+
+                      return (
+                        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
+                          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+                            <div className="lg:col-span-8 space-y-2.5">
+                              <label className="block text-xs font-bold text-slate-800">
+                                أدخل أو الصق رابط صورة الخلفية (Google Drive أو رابط مباشر .jpg / .png / .webp)
+                              </label>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                  type="url"
+                                  dir="ltr"
+                                  value={customBgUrlInput}
+                                  onChange={(e) => setCustomBgUrlInput(e.target.value)}
+                                  placeholder="https://drive.google.com/file/d/... أو https://example.com/bg.jpg"
+                                  className="flex-1 min-w-[220px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                                />
+                                {trimmedBgUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleCopyBgLink('studio-custom-url', normalizedBgUrl || trimmedBgUrl)
+                                    }
+                                    className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                  >
+                                    {copiedBgId === 'studio-custom-url' ? (
+                                      <>
+                                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                        <span className="text-emerald-700">تم النسخ</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="w-3.5 h-3.5" />
+                                        <span>نسخ الرابط</span>
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                <button
+                                  type="button"
+                                  disabled={!isValidBgUrl}
+                                  onClick={() =>
+                                    handleApplyBackgroundTarget(
+                                      bgStudioTarget,
+                                      normalizedBgUrl,
+                                      'رابط صورة مخصص'
+                                    )
+                                  }
+                                  className="px-3.5 py-2 rounded-lg bg-[#1E40AF] text-white text-xs font-bold hover:bg-[#1E3A8A] disabled:opacity-40 cursor-pointer"
+                                >
+                                  تطبيق على الوجهة المحددة
+                                </button>
+                                {BACKGROUND_FIELDS.map((target) => (
+                                  <button
+                                    key={target.key}
+                                    type="button"
+                                    disabled={!isValidBgUrl}
+                                    onClick={() =>
+                                      handleApplyBackgroundTarget(
+                                        target.key,
+                                        normalizedBgUrl,
+                                        'رابط صورة مخصص'
+                                      )
+                                    }
+                                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-[11px] text-slate-700 cursor-pointer"
+                                  >
+                                    {target.shortLabel}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="lg:col-span-4">
+                              <div
+                                style={urlPreviewStyle}
+                                className="h-28 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-center p-3 text-center"
+                              >
+                                <span className="text-[11px] font-semibold text-slate-700 bg-white/80 px-2.5 py-1 rounded-md border border-slate-200/80">
+                                  {isValidBgUrl ? 'معاينة فورية للخلفية' : 'ألصق رابط صورة صالحاً للمعاينة'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </section>
 

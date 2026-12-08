@@ -1,6 +1,22 @@
 import { isSafeUrl } from './mediaUtils.ts';
+import { claimAudioPlayback, registerAudioController } from './audioCoordination.ts';
 
 let radioAudioCtx: AudioContext | null = null;
+let activeJingleAudioEl: HTMLAudioElement | null = null;
+const JINGLE_EFFECT_SOURCE_ID = 'radio-jingle-effect';
+
+if (typeof window !== 'undefined') {
+  registerAudioController(JINGLE_EFFECT_SOURCE_ID, () => {
+    if (activeJingleAudioEl) {
+      try {
+        activeJingleAudioEl.pause();
+      } catch {
+        // ignore
+      }
+      activeJingleAudioEl = null;
+    }
+  });
+}
 
 function getRadioAudioCtx(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -148,7 +164,9 @@ export function playCustomOrSynthJingle(jingleUrl?: string): Promise<void> {
     };
 
     try {
+      claimAudioPlayback(JINGLE_EFFECT_SOURCE_ID);
       const audio = new Audio(cleanUrl);
+      activeJingleAudioEl = audio;
       audio.volume = 0.72;
       const safetyTimer = setTimeout(() => {
         try {
@@ -156,15 +174,18 @@ export function playCustomOrSynthJingle(jingleUrl?: string): Promise<void> {
         } catch {
           // ignore
         }
+        if (activeJingleAudioEl === audio) activeJingleAudioEl = null;
         finish();
       }, 6500);
 
       audio.onended = () => {
         clearTimeout(safetyTimer);
+        if (activeJingleAudioEl === audio) activeJingleAudioEl = null;
         finish();
       };
       audio.onerror = () => {
         clearTimeout(safetyTimer);
+        if (activeJingleAudioEl === audio) activeJingleAudioEl = null;
         if (!settled) {
           settled = true;
           playRadioTransitionStinger().then(resolve);
@@ -172,6 +193,7 @@ export function playCustomOrSynthJingle(jingleUrl?: string): Promise<void> {
       };
       audio.play().catch(() => {
         clearTimeout(safetyTimer);
+        if (activeJingleAudioEl === audio) activeJingleAudioEl = null;
         if (!settled) {
           settled = true;
           playRadioTransitionStinger().then(resolve);

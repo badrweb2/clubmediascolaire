@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   ArrowUpLeft,
-  Award,
   Eye,
   FolderKanban,
   GraduationCap,
@@ -16,6 +15,7 @@ import {
 import type { HonorRollEntry, HonorRollStyle, StudentPortfolioResponse, WorkItem } from '../../types.ts';
 import { isSettingEnabled } from '../../lib/settingsDefaults.ts';
 import { isSafeUrl, normalizeImageUrl } from '../../lib/mediaUtils.ts';
+import { resolveBackgroundStyle, resolveCardRadiusClass } from '../../lib/themePresets.ts';
 import { useApp } from '../../context/AppContext.tsx';
 import { WorkCard } from '../../components/WorkCard.tsx';
 
@@ -35,6 +35,8 @@ export function HonorRollSection({
   const { navigate, settings } = useApp();
   const showStudentName = isSettingEnabled(settings.privacy_show_student_name);
   const showGrade = isSettingEnabled(settings.privacy_show_grade_section);
+  const cardBgStyle = resolveBackgroundStyle(settings.bg_cards, { isCard: true });
+  const radiusClass = resolveCardRadiusClass(settings.card_radius);
 
   if (!showStudentName || entries.length === 0) return null;
 
@@ -139,8 +141,11 @@ export function HonorRollSection({
           }`}
         >
           {entries.map((entry, idx) => {
+            const avatarSrc = normalizeImageUrl(entry.student_avatar_url || '');
+            const hasAvatarSrc = Boolean(avatarSrc && isSafeUrl(avatarSrc));
             const thumb = normalizeImageUrl(entry.latest_thumbnail);
             const hasThumb = Boolean(thumb && isSafeUrl(thumb));
+            const cardVisual = hasAvatarSrc ? avatarSrc : hasThumb ? thumb : '';
             const isTopThree = styleMode === 'podium' && idx < 3;
             const rankColors =
               idx === 0
@@ -156,15 +161,17 @@ export function HonorRollSection({
                 key={entry.student_name}
                 type="button"
                 onClick={() => openStudent(entry.student_name)}
-                className={`text-right rounded-2xl border p-5 transition-all hover:-translate-y-1 hover:shadow-md bg-gradient-to-b ${rankColors} flex flex-col justify-between gap-4`}
+                style={idx >= 3 ? cardBgStyle : undefined}
+                className={`text-right ${radiusClass} border p-5 transition-all hover:-translate-y-1 hover:shadow-md bg-gradient-to-b ${rankColors} flex flex-col justify-between gap-4`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    {hasThumb ? (
+                    {cardVisual ? (
                       <img
-                        src={thumb}
+                        src={cardVisual}
                         alt={entry.student_name}
-                        className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0"
+                        referrerPolicy="no-referrer"
+                        className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0 bg-white"
                       />
                     ) : (
                       <div className="w-12 h-12 rounded-xl bg-blue-50 border border-blue-100 text-[#1E40AF] flex items-center justify-center shrink-0">
@@ -240,6 +247,7 @@ export function HonorRollSection({
 export function StudentProfilePage() {
   const { searchParams, navigate, settings } = useApp();
   const studentNameParam = (searchParams.get('name') || '').trim();
+  const preferredWorkId = Number(searchParams.get('workId') || 0);
 
   const [data, setData] = useState<StudentPortfolioResponse & { allStudents?: HonorRollEntry[] }>({
     honorRoll: [],
@@ -249,8 +257,10 @@ export function StudentProfilePage() {
   });
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [heroAvatarFailed, setHeroAvatarFailed] = useState(false);
 
   useEffect(() => {
+    setHeroAvatarFailed(false);
     let active = true;
     setLoading(true);
     const url = studentNameParam
@@ -270,7 +280,7 @@ export function StudentProfilePage() {
     return () => {
       active = false;
     };
-  }, [studentNameParam]);
+  }, [studentNameParam, preferredWorkId]);
 
   const showStudentName = isSettingEnabled(settings.privacy_show_student_name);
   const showGrade = isSettingEnabled(settings.privacy_show_grade_section);
@@ -329,20 +339,55 @@ export function StudentProfilePage() {
             </div>
           ) : data.student ? (
             <>
-              <div className="rounded-3xl bg-gradient-to-br from-[#0F172A] via-[#1E3A8A] to-[#1D4ED8] text-white p-6 sm:p-8 shadow-lg">
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-                  <div className="flex items-start gap-4">
-                    <div className="w-14 h-14 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-                      <Award className="w-7 h-7 text-amber-300" />
-                    </div>
-                    <div>
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-amber-400/20 text-amber-200 border border-amber-300/30 mb-2">
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>ملف التلميذ المبدع — الموسم {settings.academic_year}</span>
-                      </span>
-                      <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
-                        {data.student.student_name}
-                      </h1>
+              {(() => {
+                const worksList = data.works || [];
+                const preferredWork =
+                  preferredWorkId > 0 ? worksList.find((w) => w.id === preferredWorkId) : undefined;
+                const rawAvatar =
+                  preferredWork?.student_avatar_url ||
+                  data.student?.student_avatar_url ||
+                  worksList.find((w) => w.student_avatar_url)?.student_avatar_url ||
+                  '';
+                const normalizedAvatar = rawAvatar ? normalizeImageUrl(rawAvatar) : '';
+                const hasAvatar = Boolean(normalizedAvatar && isSafeUrl(normalizedAvatar)) && !heroAvatarFailed;
+
+                return (
+                  <div
+                    data-preserve-color="true"
+                    className="rounded-3xl bg-gradient-to-br from-[#0F172A] via-[#1E3A8A] to-[#1D4ED8] text-white p-6 sm:p-8 shadow-lg"
+                  >
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+                      <div className="flex items-start gap-4 sm:gap-5">
+                        <div
+                          className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden shrink-0 flex items-center justify-center border-2 shadow-md ${
+                            hasAvatar
+                              ? 'border-white/40 bg-white'
+                              : 'border-white/30 bg-white/15 p-2 text-center backdrop-blur-xs'
+                          }`}
+                        >
+                          {hasAvatar ? (
+                            <img
+                              key={normalizedAvatar}
+                              src={normalizedAvatar}
+                              alt={data.student.student_name}
+                              referrerPolicy="no-referrer"
+                              onError={() => setHeroAvatarFailed(true)}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <span className="text-xs sm:text-sm font-bold leading-snug text-white line-clamp-3 break-words">
+                              {data.student.student_name}
+                            </span>
+                          )}
+                        </div>
+                        <div>
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-amber-400/20 text-amber-200 border border-amber-300/30 mb-2">
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>ملف التلميذ المبدع — الموسم {settings.academic_year}</span>
+                          </span>
+                          <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
+                            {data.student.student_name}
+                          </h1>
                       {showGrade && (data.student.grade_level || data.student.class_section) && (
                         <p className="mt-1.5 text-sm text-blue-100">
                           {[data.student.grade_level, data.student.class_section].filter(Boolean).join(' · ')}
@@ -385,6 +430,8 @@ export function StudentProfilePage() {
                   </div>
                 </div>
               </div>
+                );
+              })()}
 
               <div>
                 <h2 className="text-xl font-bold text-slate-900 mb-5">

@@ -618,6 +618,8 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   bg_pages: '',
   bg_cards: '#FFFFFF',
   bg_work_detail: '',
+  bg_header: '',
+  bg_footer: '',
   font_family: 'ibm',
   heading_font_family: 'inherit',
   text_color: '',
