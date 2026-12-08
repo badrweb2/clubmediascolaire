@@ -429,6 +429,7 @@ export const DEFAULT_COMPETITIONS: CompetitionItem[] = [
     end_date_iso: '2027-06-25T18:00',
     status: 'active',
     work_ids: [1, 2, 4],
+    show_countdown: true,
     enabled: true,
   },
 ];
@@ -1199,6 +1200,7 @@ export function parseCompetitionsJson(raw: string | undefined): CompetitionItem[
           work_ids,
           card_bg,
           card_style,
+          show_countdown: item.show_countdown !== false,
           enabled: item.enabled !== false,
         };
       });

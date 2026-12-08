@@ -153,6 +153,7 @@ const INTERNAL_ROUTE_OPTIONS = [
   { value: '/creations', label: 'قسم إبداعات التلاميذ' },
   { value: '/presentations', label: 'قسم العروض والبحوث' },
   { value: '/competitions', label: 'قسم المسابقات' },
+  { value: '/competition', label: 'صفحة المسابقة المستقلة (/competition)' },
   { value: '/designs', label: 'قسم التصاميم والإبداعات' },
   { value: '/works', label: 'المعرض الكامل' },
   { value: '/series', label: 'السلاسل وقوائم التشغيل' },
@@ -5460,7 +5461,7 @@ export function AdminSettingsPage() {
                     </label>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div>
                       <label className="block text-xs font-medium text-slate-600 mb-1">
                         عنوان قسم السلاسل
@@ -5474,7 +5475,7 @@ export function AdminSettingsPage() {
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-600 mb-1">
-                        مكان الظهور
+                        مكان الظهور بالرئيسية
                       </label>
                       <select
                         value={form.series_placement || 'home_bottom'}
@@ -5487,6 +5488,24 @@ export function AdminSettingsPage() {
                         <option value="home_bottom">أسفل الصفحة الرئيسية</option>
                         <option value="both">أعلى وأسفل الصفحة الرئيسية</option>
                         <option value="page_only">في صفحة السلاسل المستقلة فقط</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        موقعها في القائمة العلوية
+                      </label>
+                      <select
+                        value={form.series_nav_position || 'after_audio'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, series_nav_position: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="start">في بداية القائمة (بعد الرئيسية)</option>
+                        <option value="after_audio">بعد قسم الإذاعة المدرسية</option>
+                        <option value="middle">في منتصف القائمة العلوية</option>
+                        <option value="before_about">قبل رابط «حول المنصة»</option>
+                        <option value="end">في نهاية القائمة العلوية</option>
                       </select>
                     </div>
                     <div>
@@ -5530,6 +5549,7 @@ export function AdminSettingsPage() {
                                 title: '',
                                 description: '',
                                 cover_url: '',
+                                media_url: '',
                                 accent_color: '#1E40AF',
                                 enabled: true,
                               },
@@ -5641,6 +5661,25 @@ export function AdminSettingsPage() {
                             placeholder="وصف موجز لمحور السلسلة وحلقاتها..."
                             className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
                           />
+                          <div className="space-y-1">
+                            <label className="block text-[11px] font-medium text-slate-600">
+                              رابط Google Drive أو الروابط المباشرة لمواد السلسلة (رابط في كل سطر — اختياري)
+                            </label>
+                            <textarea
+                              rows={2}
+                              dir="ltr"
+                              value={sr.media_url || ''}
+                              onChange={(e) =>
+                                setSeriesList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, media_url: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="https://drive.google.com/drive/folders/... أو رابط ملف صوتي/فيديو/YouTube"
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left font-mono"
+                            />
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -6089,13 +6128,13 @@ export function AdminSettingsPage() {
                       </p>
                     </div>
                     <a
-                      href="/competitions"
+                      href="/competition"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 shrink-0"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>معاينة صفحة المسابقات</span>
+                      <span>فتح صفحة المسابقة المستقلة (/competition)</span>
                     </a>
                   </div>
 
@@ -6157,7 +6196,7 @@ export function AdminSettingsPage() {
                         }
                         className="w-4 h-4 accent-[#1E40AF]"
                       />
-                      <span>إظهار مؤقت انتهاء التصويت</span>
+                      <span>إظهار العداد التنازلي للمسابقات</span>
                     </label>
                   </div>
 
@@ -6206,6 +6245,8 @@ export function AdminSettingsPage() {
                         <option value="podium">بطاقة منافسة بارزة مع ترتيب المتصدرين</option>
                         <option value="cards">بطاقات مرشحين شبكية</option>
                         <option value="compact">قائمة مدمجة</option>
+                        <option value="royal-gold">تصميم ذهبي ملكي للتتويج</option>
+                        <option value="glass-modern">بطاقة عصرية شفافة (Glass)</option>
                       </select>
                     </div>
                   </div>
@@ -6235,10 +6276,14 @@ export function AdminSettingsPage() {
                                 title: '',
                                 description: '',
                                 badge_label: 'تصويت مفتوح',
+                                start_date_iso: new Date().toISOString().slice(0, 16),
                                 end_date_iso: new Date(Date.now() + 14 * 86400000)
                                   .toISOString()
                                   .slice(0, 16),
                                 status: 'active',
+                                card_bg: '',
+                                card_style: 'inherit',
+                                show_countdown: true,
                                 work_ids: [],
                                 enabled: true,
                               },
@@ -6259,21 +6304,49 @@ export function AdminSettingsPage() {
                           className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={comp.enabled !== false}
-                                onChange={() =>
-                                  setCompetitionsList((prev) =>
-                                    prev.map((x, i) =>
-                                      i === idx ? { ...x, enabled: !(x.enabled !== false) } : x
+                            <div className="flex flex-wrap items-center gap-3">
+                              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={comp.enabled !== false}
+                                  onChange={() =>
+                                    setCompetitionsList((prev) =>
+                                      prev.map((x, i) =>
+                                        i === idx ? { ...x, enabled: !(x.enabled !== false) } : x
+                                      )
                                     )
-                                  )
-                                }
-                                className="w-4 h-4 accent-[#1E40AF]"
-                              />
-                              <span>مسابقة #{idx + 1}</span>
-                            </label>
+                                  }
+                                  className="w-4 h-4 accent-[#1E40AF]"
+                                />
+                                <span>مسابقة #{idx + 1}</span>
+                              </label>
+                              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={comp.show_countdown !== false}
+                                  onChange={() =>
+                                    setCompetitionsList((prev) =>
+                                      prev.map((x, i) =>
+                                        i === idx
+                                          ? { ...x, show_countdown: !(x.show_countdown !== false) }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  className="w-3.5 h-3.5 accent-amber-600"
+                                />
+                                <span>تفعيل العداد التنازلي</span>
+                              </label>
+                              <a
+                                href={`/competition?id=${encodeURIComponent(comp.id)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1E40AF] hover:underline"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>صفحة مستقلة (/competition?id={comp.id})</span>
+                              </a>
+                            </div>
                             <ConfirmDeleteDropdown
                               message={`هل تريد حذف المسابقة «${comp.title || idx + 1}»؟`}
                               onConfirm={() =>
@@ -6292,65 +6365,191 @@ export function AdminSettingsPage() {
                           </div>
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                            <input
-                              type="text"
-                              value={comp.title}
-                              onChange={(e) =>
-                                setCompetitionsList((prev) =>
-                                  prev.map((x, i) =>
-                                    i === idx ? { ...x, title: e.target.value } : x
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                عنوان المسابقة *
+                              </label>
+                              <input
+                                type="text"
+                                value={comp.title}
+                                onChange={(e) =>
+                                  setCompetitionsList((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx ? { ...x, title: e.target.value } : x
+                                    )
                                   )
-                                )
-                              }
-                              placeholder="عنوان المسابقة *"
-                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
-                            />
-                            <input
-                              type="text"
-                              value={comp.badge_label}
-                              onChange={(e) =>
-                                setCompetitionsList((prev) =>
-                                  prev.map((x, i) =>
-                                    i === idx ? { ...x, badge_label: e.target.value } : x
+                                }
+                                placeholder="عنوان المسابقة *"
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                نص الشارة
+                              </label>
+                              <input
+                                type="text"
+                                value={comp.badge_label}
+                                onChange={(e) =>
+                                  setCompetitionsList((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx ? { ...x, badge_label: e.target.value } : x
+                                    )
                                   )
-                                )
-                              }
-                              placeholder="نص الشارة (مثال: تصويت مفتوح)"
-                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
-                            />
-                            <input
-                              type="datetime-local"
-                              dir="ltr"
-                              value={comp.end_date_iso.slice(0, 16)}
-                              onChange={(e) =>
-                                setCompetitionsList((prev) =>
-                                  prev.map((x, i) =>
-                                    i === idx ? { ...x, end_date_iso: e.target.value } : x
+                                }
+                                placeholder="مثال: تصويت مفتوح"
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                حالة المسابقة
+                              </label>
+                              <select
+                                value={comp.status}
+                                onChange={(e) =>
+                                  setCompetitionsList((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx
+                                        ? {
+                                            ...x,
+                                            status: e.target.value as 'active' | 'upcoming' | 'ended',
+                                          }
+                                        : x
+                                    )
                                   )
-                                )
-                              }
-                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left"
-                            />
-                            <select
-                              value={comp.status}
-                              onChange={(e) =>
-                                setCompetitionsList((prev) =>
-                                  prev.map((x, i) =>
-                                    i === idx
-                                      ? {
-                                          ...x,
-                                          status: e.target.value as 'active' | 'upcoming' | 'ended',
-                                        }
-                                      : x
+                                }
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                              >
+                                <option value="active">جارية (التصويت مفتوح)</option>
+                                <option value="upcoming">قادمة قريباً</option>
+                                <option value="ended">منتهية (عرض النتائج)</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                شكل عرض هذه المسابقة
+                              </label>
+                              <select
+                                value={comp.card_style || 'inherit'}
+                                onChange={(e) =>
+                                  setCompetitionsList((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx
+                                        ? {
+                                            ...x,
+                                            card_style: e.target.value as CompetitionItem['card_style'],
+                                          }
+                                        : x
+                                    )
                                   )
-                                )
-                              }
-                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
-                            >
-                              <option value="active">جارية (التصويت مفتوح)</option>
-                              <option value="upcoming">قادمة قريباً</option>
-                              <option value="ended">منتهية (عرض النتائج)</option>
-                            </select>
+                                }
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                              >
+                                <option value="inherit">اتباع الشكل العام للمسابقات</option>
+                                <option value="podium">منصة التتويج والمراكز الأولى</option>
+                                <option value="cards">بطاقات مرشحين شبكية</option>
+                                <option value="compact">قائمة مدمجة</option>
+                                <option value="royal-gold">تصميم ذهبي ملكي</option>
+                                <option value="glass-modern">بطاقة عصرية شفافة (Glass)</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                تاريخ ووقت البدء (اختياري)
+                              </label>
+                              <input
+                                type="datetime-local"
+                                dir="ltr"
+                                value={(comp.start_date_iso || '').slice(0, 16)}
+                                onChange={(e) =>
+                                  setCompetitionsList((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx ? { ...x, start_date_iso: e.target.value } : x
+                                    )
+                                  )
+                                }
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                تاريخ ووقت الإغلاق
+                              </label>
+                              <input
+                                type="datetime-local"
+                                dir="ltr"
+                                value={(comp.end_date_iso || '').slice(0, 16)}
+                                onChange={(e) =>
+                                  setCompetitionsList((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx ? { ...x, end_date_iso: e.target.value } : x
+                                    )
+                                  )
+                                }
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                خلفية المسابقة (لون HEX، تدرج CSS، أو رابط صورة)
+                              </label>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  dir="ltr"
+                                  value={comp.card_bg || ''}
+                                  onChange={(e) =>
+                                    setCompetitionsList((prev) =>
+                                      prev.map((x, i) =>
+                                        i === idx ? { ...x, card_bg: e.target.value } : x
+                                      )
+                                    )
+                                  }
+                                  placeholder="#FFFBEB أو linear-gradient(...) أو https://..."
+                                  className="flex-1 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                                />
+                                {comp.card_bg && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCompetitionsList((prev) =>
+                                        prev.map((x, i) => (i === idx ? { ...x, card_bg: '' } : x))
+                                      )
+                                    }
+                                    className="px-2 py-2 rounded-lg border border-slate-200 bg-white text-[11px] text-slate-600 hover:bg-slate-100 cursor-pointer shrink-0"
+                                  >
+                                    مسح
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="text-slate-500">خلفيات سريعة للمسابقة:</span>
+                            {[
+                              { label: 'تدرج ذهبي دافئ', val: 'linear-gradient(135deg, #FFFBEB 0%, #FEF3C7 100%)' },
+                              { label: 'تدرج أزرق سماوي', val: 'linear-gradient(135deg, #EFF6FF 0%, #DBEAFE 100%)' },
+                              { label: 'تدرج أخضر زمردي', val: 'linear-gradient(135deg, #ECFDF5 0%, #D1FAE5 100%)' },
+                              { label: 'تدرج بنفسجي ناعم', val: 'linear-gradient(135deg, #F5F3FF 0%, #EDE9FE 100%)' },
+                            ].map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() =>
+                                  setCompetitionsList((prev) =>
+                                    prev.map((x, i) => (i === idx ? { ...x, card_bg: preset.val } : x))
+                                  )
+                                }
+                                className="px-2 py-1 rounded-md border border-slate-200 bg-white text-slate-700 hover:border-[#1E40AF] cursor-pointer"
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
                           </div>
 
                           <input

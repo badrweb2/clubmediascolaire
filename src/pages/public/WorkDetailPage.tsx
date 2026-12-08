@@ -17,6 +17,8 @@ import {
   CONTENT_TYPE_LABELS,
   formatArabicDate,
   getWorkDetailPath,
+  isSafeUrl,
+  normalizeImageUrl,
   parseWorkDetailRoute,
 } from '../../lib/mediaUtils.ts';
 import { getCornerTargetForCategory } from '../../lib/categoryMapping.ts';
@@ -54,7 +56,12 @@ export function WorkDetailPage({
   const [copied, setCopied] = useState(false);
   const [liked, setLiked] = useState(() => (workId ? hasLikedWork(workId) : false));
   const [liking, setLiking] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const countedWorkIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [item?.id, item?.student_avatar_url]);
 
   useEffect(() => {
     if (item?.id) {
@@ -540,6 +547,65 @@ export function WorkDetailPage({
             <h2 className="font-display text-lg font-semibold text-slate-900 mb-4">
               بطاقة التوثيق
             </h2>
+            {showStudentName && (() => {
+              const authorLabel = (item.student_name || '').trim() || 'إنتاج مدرسي';
+              const normalizedAvatar = item.student_avatar_url
+                ? normalizeImageUrl(item.student_avatar_url)
+                : '';
+              const hasAvatarImage =
+                Boolean(normalizedAvatar && isSafeUrl(normalizedAvatar)) && !avatarFailed;
+
+              return (
+                <div className="mb-4 flex items-center gap-3.5 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+                  <div
+                    className={`w-20 h-20 rounded-2xl overflow-hidden shrink-0 flex items-center justify-center border-2 shadow-xs ${
+                      hasAvatarImage
+                        ? 'border-blue-100 bg-white'
+                        : 'border-blue-200 bg-gradient-to-br from-blue-50 via-indigo-50 to-amber-50 p-2 text-center'
+                    }`}
+                  >
+                    {hasAvatarImage ? (
+                      <img
+                        src={normalizedAvatar}
+                        alt={authorLabel}
+                        referrerPolicy="no-referrer"
+                        onError={() => setAvatarFailed(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-[11px] font-bold leading-snug text-[#1E40AF] line-clamp-3 break-words">
+                        {authorLabel}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-[11px] font-medium text-slate-500">صاحب الموضوع</div>
+                    <div className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                      {allowStudentProfile && item.student_name ? (
+                        <a
+                          href={`/student?name=${encodeURIComponent(item.student_name)}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigate(`/student?name=${encodeURIComponent(item.student_name)}`);
+                          }}
+                          className="text-[#1E40AF] hover:underline"
+                        >
+                          {authorLabel}
+                        </a>
+                      ) : (
+                        authorLabel
+                      )}
+                    </div>
+                    {showGradeSection && (item.grade_level || item.class_section) && (
+                      <div className="text-xs text-slate-500 truncate">
+                        {[item.grade_level, item.class_section].filter(Boolean).join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
             <dl className="divide-y divide-slate-100 text-sm">
               {showStudentName && item.student_name && (
                 <div className="py-3 flex items-start justify-between gap-4">

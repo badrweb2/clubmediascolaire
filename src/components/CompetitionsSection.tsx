@@ -75,11 +75,30 @@ function formatArabicDateTime(iso?: string): string {
   }
 }
 
+function formatArabicTimeUnit(
+  value: number,
+  singular: string,
+  dual: string,
+  pluralFew: string,
+  accusativeSingular: string
+): string {
+  const n = Math.max(0, Math.floor(value));
+  if (n === 0) return `0 ${singular}`;
+  if (n === 1) return `1 ${singular}`;
+  if (n === 2) return `2 ${dual}`;
+  const mod100 = n % 100;
+  if (mod100 >= 3 && mod100 <= 10) return `${n} ${pluralFew}`;
+  return `${n} ${accusativeSingular}`;
+}
+
 function formatDuration(diffMs: number, prefix: string): string {
   const days = Math.floor(diffMs / (1000 * 60 * 60 * 24));
   const hours = Math.floor((diffMs / (1000 * 60 * 60)) % 24);
   const mins = Math.floor((diffMs / (1000 * 60)) % 60);
-  return `${prefix}: ${days} ي • ${hours} س • ${mins} د`;
+  const daysText = formatArabicTimeUnit(days, 'يوم', 'يومان', 'أيام', 'يوماً');
+  const hoursText = formatArabicTimeUnit(hours, 'ساعة', 'ساعتان', 'ساعات', 'ساعة');
+  const minsText = formatArabicTimeUnit(mins, 'دقيقة', 'دقيقتان', 'دقائق', 'دقيقة');
+  return `${prefix}: ${daysText} • ${hoursText} • ${minsText}`;
 }
 
 function formatCompetitionCountdown(
@@ -320,7 +339,8 @@ export function CompetitionsSection({
           const userVotedWorkId = comp.user_voted_work_id ?? localVotes[comp.id] ?? null;
           const canVoteNow =
             allowVoting && effectiveStatus === 'active' && userVotedWorkId === null;
-          const countdownText = showCountdown
+          const shouldShowCountdown = showCountdown && comp.show_countdown !== false;
+          const countdownText = shouldShowCountdown
             ? formatCompetitionCountdown(comp, effectiveStatus, nowMs)
             : '';
 

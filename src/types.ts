@@ -42,6 +42,7 @@ export interface WorkItem {
   title: string;
   description: string;
   student_name: string;
+  student_avatar_url?: string;
   grade_level: string;
   class_section: string;
   publish_date: string;
@@ -369,6 +370,7 @@ export interface CompetitionItem {
   work_ids: number[];
   card_bg?: string;
   card_style?: CompetitionCardStyle;
+  show_countdown?: boolean;
   enabled: boolean;
 }
 

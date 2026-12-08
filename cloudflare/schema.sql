@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS work_items (
   title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   student_name TEXT NOT NULL DEFAULT '',
+  student_avatar_url TEXT NOT NULL DEFAULT '',
   grade_level TEXT NOT NULL DEFAULT '',
   class_section TEXT NOT NULL DEFAULT '',
   publish_date TEXT NOT NULL DEFAULT (date('now')),

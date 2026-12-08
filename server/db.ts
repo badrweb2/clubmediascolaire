@@ -50,6 +50,7 @@ export function initDatabase(): void {
       title TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
       student_name TEXT NOT NULL DEFAULT '',
+      student_avatar_url TEXT NOT NULL DEFAULT '',
       grade_level TEXT NOT NULL DEFAULT '',
       class_section TEXT NOT NULL DEFAULT '',
       publish_date TEXT NOT NULL DEFAULT (date('now')),
@@ -214,6 +215,9 @@ function ensureWorkSortOrderColumn(): void {
   }
   if (!cols.some((c) => c.name === 'url_slug')) {
     db.exec(`ALTER TABLE work_items ADD COLUMN url_slug TEXT NOT NULL DEFAULT '';`);
+  }
+  if (!cols.some((c) => c.name === 'student_avatar_url')) {
+    db.exec(`ALTER TABLE work_items ADD COLUMN student_avatar_url TEXT NOT NULL DEFAULT '';`);
   }
   const flag = db
     .prepare(`SELECT value FROM platform_settings WHERE key = '_internal_work_sort_order_migrated'`)
@@ -812,6 +816,7 @@ export function mapWorkRow(row: Record<string, unknown>): WorkItem {
     title: String(row.title || ''),
     description: String(row.description || ''),
     student_name: String(row.student_name || ''),
+    student_avatar_url: String(row.student_avatar_url || ''),
     grade_level: String(row.grade_level || ''),
     class_section: String(row.class_section || ''),
     publish_date: String(row.publish_date || ''),

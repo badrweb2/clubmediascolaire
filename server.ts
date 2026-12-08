@@ -1724,6 +1724,12 @@ function sanitizeWorkPayload(body: Record<string, unknown>) {
   const title = typeof body.title === 'string' ? body.title.trim() : '';
   const description = typeof body.description === 'string' ? body.description.trim() : '';
   const studentName = typeof body.student_name === 'string' ? body.student_name.trim() : '';
+  const rawStudentAvatar = typeof body.student_avatar_url === 'string' ? body.student_avatar_url.trim() : '';
+  if (rawStudentAvatar && !isSafeUrl(rawStudentAvatar)) {
+    return { error: 'رابط صورة صاحب الموضوع غير صالح (يجب أن يبدأ بـ https:// أو http://).' } as const;
+  }
+  const normalizedStudentAvatar = rawStudentAvatar ? normalizeImageUrl(rawStudentAvatar) : '';
+  const studentAvatarUrl = normalizedStudentAvatar && isSafeUrl(normalizedStudentAvatar) ? normalizedStudentAvatar : '';
   const gradeLevel = typeof body.grade_level === 'string' ? body.grade_level.trim() : '';
   const classSection = typeof body.class_section === 'string' ? body.class_section.trim() : '';
   const publishDate =
@@ -1866,6 +1872,7 @@ function sanitizeWorkPayload(body: Record<string, unknown>) {
       title,
       description,
       student_name: studentName,
+      student_avatar_url: studentAvatarUrl,
       grade_level: gradeLevel,
       class_section: classSection,
       publish_date: publishDate,
@@ -1969,11 +1976,11 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req: Admin
 
   const insertStmt = db.prepare(`
     INSERT INTO work_items (
-      title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+      title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
       content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
       thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
       status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
   `);
 
   try {
@@ -1987,6 +1994,7 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req: Admin
         d.title,
         d.description,
         d.student_name,
+        d.student_avatar_url,
         d.grade_level,
         d.class_section,
         d.publish_date,
@@ -2069,16 +2077,17 @@ app.post('/api/admin/works', requireAnyPermission(['manage_works', 'submit_pendi
   const result = db
     .prepare(`
       INSERT INTO work_items (
-        title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+        title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
         content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
         thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
         status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
     `)
     .run(
       d.title,
       d.description,
       d.student_name,
+      d.student_avatar_url,
       d.grade_level,
       d.class_section,
       d.publish_date,
@@ -2171,7 +2180,7 @@ app.put('/api/admin/works/:id', requireAnyPermission(['manage_works', 'submit_pe
 
   db.prepare(`
       UPDATE work_items SET
-        title = ?, description = ?, student_name = ?, grade_level = ?, class_section = ?,
+        title = ?, description = ?, student_name = ?, student_avatar_url = ?, grade_level = ?, class_section = ?,
         publish_date = ?, publish_at = ?, series_id = ?, series_order = ?,
         content_type = ?, source_method = ?, original_url = ?,
         embed_url = ?, media_mime = ?, intro_audio_url = ?, thumbnail_url = ?, gallery_urls = ?, extra_media = ?,
@@ -2183,6 +2192,7 @@ app.put('/api/admin/works/:id', requireAnyPermission(['manage_works', 'submit_pe
       d.title,
       d.description,
       d.student_name,
+      d.student_avatar_url,
       d.grade_level,
       d.class_section,
       d.publish_date,
@@ -3295,11 +3305,11 @@ app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req
       db.prepare('DELETE FROM work_items').run();
       const insertWork = db.prepare(`
         INSERT INTO work_items (
-          title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+          title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
           content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
           thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids,
           keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, url_slug, created_by, approved_by, is_sample
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const rawWork of incomingWorks) {
         const w = rawWork as Record<string, unknown>;
@@ -3324,6 +3334,7 @@ app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req
           d.title,
           d.description,
           d.student_name,
+          d.student_avatar_url,
           d.grade_level,
           d.class_section,
           d.publish_date,

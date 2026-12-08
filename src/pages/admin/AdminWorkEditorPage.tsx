@@ -30,9 +30,12 @@ import { ConfirmActionDropdown } from '../../components/ConfirmActionDropdown.ts
 import {
   CONTENT_TYPE_LABELS,
   GRADE_LEVELS,
+  getWorkDetailPath,
   isSafeUrl,
   normalizeImageUrl,
   parseMediaUrlClient,
+  sanitizeCustomUrlSlug,
+  slugifyWorkTitleFallback,
 } from '../../lib/mediaUtils.ts';
 import { parseSeriesItemsJson } from '../../lib/settingsDefaults.ts';
 
@@ -121,8 +124,11 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
   const [extraMediaItems, setExtraMediaItems] = useState<ExtraMediaItem[]>([]);
 
   const [title, setTitle] = useState('');
+  const [urlSlug, setUrlSlug] = useState('');
   const [description, setDescription] = useState('');
   const [studentName, setStudentName] = useState('');
+  const [studentAvatarUrl, setStudentAvatarUrl] = useState('');
+  const [avatarPreviewError, setAvatarPreviewError] = useState(false);
   const [gradeLevel, setGradeLevel] = useState<string>(GRADE_LEVELS[5]);
   const [classSection, setClassSection] = useState('');
   const [publishDate, setPublishDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -155,9 +161,18 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
     [thumbnailUrl]
   );
 
+  const resolvedStudentAvatarUrl = useMemo(
+    () => normalizeImageUrl(studentAvatarUrl),
+    [studentAvatarUrl]
+  );
+
   useEffect(() => {
     setThumbError(false);
   }, [resolvedThumbnailUrl]);
+
+  useEffect(() => {
+    setAvatarPreviewError(false);
+  }, [resolvedStudentAvatarUrl]);
 
   useEffect(() => {
     apiFetch<{ categories: Category[] }>('/api/admin/categories')
@@ -196,8 +211,10 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
         setMediaMime(item.media_mime);
         setExtraMediaItems(Array.isArray(item.extra_media) ? item.extra_media : []);
         setTitle(item.title);
+        setUrlSlug(item.url_slug || '');
         setDescription(item.description);
         setStudentName(item.student_name);
+        setStudentAvatarUrl(item.student_avatar_url || '');
         setGradeLevel(item.grade_level);
         setClassSection(item.class_section);
         setPublishDate(item.publish_date);
@@ -477,10 +494,13 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
 
     setSaving(true);
     try {
+      const cleanUrlSlug = sanitizeCustomUrlSlug(urlSlug);
       const payload = {
         title: title.trim(),
+        url_slug: cleanUrlSlug,
         description: description.trim(),
         student_name: studentName.trim(),
+        student_avatar_url: studentAvatarUrl.trim() ? normalizeImageUrl(studentAvatarUrl.trim()) : '',
         grade_level: gradeLevel,
         class_section: classSection.trim(),
         publish_date: publishDate,
@@ -518,6 +538,8 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
         }
       );
 
+      setUrlSlug(res.item.url_slug || '');
+      setStudentAvatarUrl(res.item.student_avatar_url || '');
       setStatus(res.item.status);
       setPublishAtLocal(isoToLocalDatetimeInput(res.item.publish_at));
       setSeriesId(res.item.series_id || '');
@@ -1224,6 +1246,48 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
 
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    صورة صاحب الموضوع (Google Drive أو رابط مباشر — اختياري)
+                  </label>
+                  <div className="flex items-center gap-3">
+                    <div
+                      className={`w-14 h-14 rounded-xl overflow-hidden shrink-0 flex items-center justify-center border ${
+                        isSafeUrl(resolvedStudentAvatarUrl) && !avatarPreviewError
+                          ? 'border-blue-200 bg-white'
+                          : 'border-blue-200 bg-gradient-to-br from-blue-50 via-indigo-50 to-amber-50 p-1 text-center'
+                      }`}
+                    >
+                      {isSafeUrl(resolvedStudentAvatarUrl) && !avatarPreviewError ? (
+                        <img
+                          src={resolvedStudentAvatarUrl}
+                          alt={studentName || 'صاحب الموضوع'}
+                          referrerPolicy="no-referrer"
+                          onError={() => setAvatarPreviewError(true)}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-[10px] font-bold leading-tight text-[#1E40AF] line-clamp-3 break-words">
+                          {studentName.trim() || 'صاحب الموضوع'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={studentAvatarUrl}
+                        onChange={(e) => setStudentAvatarUrl(e.target.value)}
+                        placeholder="https://drive.google.com/file/d/... أو https://..."
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm text-slate-900 text-left"
+                      />
+                      <p className="text-[11px] text-slate-500">
+                        عند ترك الخانة فارغة، يظهر اسم صاحب الموضوع تلقائياً داخل إطار الصورة قرب بطاقة التوثيق.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
                     المستوى الدراسي
                   </label>
                   <select
@@ -1277,6 +1341,62 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
                     placeholder="تلقائي أو أدخل 1، 2، 3..."
                     className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900 tabular-nums"
                   />
+                </div>
+
+                {/* Custom SEO/Section URL Slug */}
+                <div className="sm:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="work-url-slug"
+                      className="flex items-center gap-1.5 text-sm font-semibold text-slate-900"
+                    >
+                      <Link2 className="w-4 h-4 text-emerald-700" />
+                      <span>مسار الرابط المخصص للموضوع (URL Slug)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const baseNum = editId ? String(editId) : String(Math.floor(100 + Math.random() * 899));
+                        setUrlSlug(`${baseNum}/${slugifyWorkTitleFallback(title || 'topic')}`);
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-emerald-300 bg-white text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 cursor-pointer"
+                    >
+                      توليد مسار مقترح
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2" dir="ltr">
+                    <span className="px-3 py-2 rounded-lg bg-slate-100 border border-slate-300 text-xs font-mono text-slate-700 shrink-0">
+                      /{contentType}/
+                    </span>
+                    <input
+                      id="work-url-slug"
+                      type="text"
+                      dir="ltr"
+                      value={urlSlug}
+                      onChange={(e) => setUrlSlug(e.target.value)}
+                      placeholder={contentType === 'audio' ? '128/nature' : '2/jeux'}
+                      className="flex-1 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-mono text-slate-900 text-left focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                    <span>
+                      مثال: كتابة <code className="px-1 bg-white rounded border">128/nature</code> يعطي الرابط{' '}
+                      <code className="px-1 bg-white rounded border">/audio/128/nature</code> أو{' '}
+                      <code className="px-1 bg-white rounded border">2/jeux</code> يعطي{' '}
+                      <code className="px-1 bg-white rounded border">/video/2/jeux</code>.
+                    </span>
+                    <span className="font-mono text-[#1E40AF] font-semibold" dir="ltr">
+                      المعاينة:{' '}
+                      {getWorkDetailPath({
+                        id: editId || 128,
+                        content_type: contentType,
+                        title: title || 'nature',
+                        url_slug: sanitizeCustomUrlSlug(urlSlug),
+                      })}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Series / Playlist Assignment */}

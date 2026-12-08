@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
-  Clock,
   HeartHandshake,
   MessageSquareHeart,
   Send,
@@ -95,9 +94,6 @@ export function WorkCommentsSection({
           </div>
           <div>
             <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900">{title}</h2>
-            <p className="text-xs text-slate-500">
-              كلمات الدعم والتحفيز المعتمدة من المشرف الإداري للتلاميذ المبدعين
-            </p>
           </div>
         </div>
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-slate-100 text-slate-700 tabular-nums">
@@ -199,10 +195,6 @@ export function WorkCommentsSection({
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-slate-900">أرسل عبارة تشجيعية</h3>
-          <span className="inline-flex items-center gap-1 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
-            <Clock className="w-3 h-3" />
-            <span>لا تُنشر العبارات للزوار إلا بعد موافقة المشرف</span>
-          </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -273,7 +265,7 @@ export function WorkCommentsSection({
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1E40AF] text-white text-xs sm:text-sm font-semibold hover:bg-[#1E3A8A] disabled:opacity-60 transition-colors cursor-pointer"
           >
             <Send className="w-4 h-4" />
-            <span>{submitting ? 'جاري الإرسال...' : 'إرسال للمراجعة والتشجيع'}</span>
+            <span>{submitting ? 'جاري الإرسال...' : 'إرسال للمراجعة'}</span>
           </button>
         </div>
       </form>

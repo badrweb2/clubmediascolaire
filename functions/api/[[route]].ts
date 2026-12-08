@@ -294,6 +294,7 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
       title TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
       student_name TEXT NOT NULL DEFAULT '',
+      student_avatar_url TEXT NOT NULL DEFAULT '',
       grade_level TEXT NOT NULL DEFAULT '',
       class_section TEXT NOT NULL DEFAULT '',
       publish_date TEXT NOT NULL DEFAULT (date('now')),
@@ -320,6 +321,7 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
       views_count INTEGER NOT NULL DEFAULT 0,
       likes_count INTEGER NOT NULL DEFAULT 0,
       sort_order INTEGER NOT NULL DEFAULT 0,
+      url_slug TEXT NOT NULL DEFAULT '',
       is_sample INTEGER NOT NULL DEFAULT 0,
       created_by TEXT NOT NULL DEFAULT '',
       approved_by TEXT NOT NULL DEFAULT '',
@@ -714,6 +716,9 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
   if (!workCols.some((c) => c.name === 'url_slug')) {
     await db.prepare(`ALTER TABLE work_items ADD COLUMN url_slug TEXT NOT NULL DEFAULT ''`).run();
   }
+  if (!workCols.some((c) => c.name === 'student_avatar_url')) {
+    await db.prepare(`ALTER TABLE work_items ADD COLUMN student_avatar_url TEXT NOT NULL DEFAULT ''`).run();
+  }
 
   const sortOrderMigrated = await db
     .prepare(`SELECT value FROM platform_settings WHERE key = '_internal_work_sort_order_migrated'`)
@@ -1005,6 +1010,7 @@ function mapWorkRow(row: Record<string, unknown>): WorkItem {
     title: String(row.title || ''),
     description: String(row.description || ''),
     student_name: String(row.student_name || ''),
+    student_avatar_url: String(row.student_avatar_url || ''),
     grade_level: String(row.grade_level || ''),
     class_section: String(row.class_section || ''),
     publish_date: String(row.publish_date || ''),
@@ -1541,11 +1547,19 @@ function sanitizeWorkPayloadEdge(body: Record<string, unknown>) {
   }
   const urlSlug = sanitizeCustomUrlSlug(typeof body.url_slug === 'string' ? body.url_slug : '');
 
+  const rawStudentAvatar = typeof body.student_avatar_url === 'string' ? body.student_avatar_url.trim() : '';
+  if (rawStudentAvatar && !isSafeUrl(rawStudentAvatar)) {
+    return { error: 'رابط صورة صاحب الموضوع غير صالح (يجب أن يبدأ بـ https:// أو http://).' } as const;
+  }
+  const normalizedStudentAvatar = rawStudentAvatar ? normalizeImageUrl(rawStudentAvatar) : '';
+  const studentAvatarUrl = normalizedStudentAvatar && isSafeUrl(normalizedStudentAvatar) ? normalizedStudentAvatar : '';
+
   return {
     data: {
       title,
       description: typeof body.description === 'string' ? body.description.trim() : '',
       student_name: typeof body.student_name === 'string' ? body.student_name.trim() : '',
+      student_avatar_url: studentAvatarUrl,
       grade_level: typeof body.grade_level === 'string' ? body.grade_level.trim() : '',
       class_section: typeof body.class_section === 'string' ? body.class_section.trim() : '',
       publish_date: publishDate,
@@ -3220,11 +3234,11 @@ export async function onRequest(context: EventContext): Promise<Response> {
 
       const insertSql = `
         INSERT INTO work_items (
-          title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+          title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
           content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
           thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
           status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
       `;
 
       const stmts = prepared.map((entry) => {
@@ -3237,6 +3251,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
             d.title,
             d.description,
             d.student_name,
+            d.student_avatar_url,
             d.grade_level,
             d.class_section,
             d.publish_date,
@@ -3313,16 +3328,17 @@ export async function onRequest(context: EventContext): Promise<Response> {
       const res = await db
         .prepare(`
           INSERT INTO work_items (
-            title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+            title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
             content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
             thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
             status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
         `)
         .bind(
           d.title,
           d.description,
           d.student_name,
+          d.student_avatar_url,
           d.grade_level,
           d.class_section,
           d.publish_date,
@@ -3505,7 +3521,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
         await db
           .prepare(`
             UPDATE work_items SET
-              title = ?, description = ?, student_name = ?, grade_level = ?, class_section = ?,
+              title = ?, description = ?, student_name = ?, student_avatar_url = ?, grade_level = ?, class_section = ?,
               publish_date = ?, publish_at = ?, series_id = ?, series_order = ?,
               content_type = ?, source_method = ?, original_url = ?,
               embed_url = ?, media_mime = ?, intro_audio_url = ?, thumbnail_url = ?, gallery_urls = ?, extra_media = ?,
@@ -3517,6 +3533,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
             d.title,
             d.description,
             d.student_name,
+            d.student_avatar_url,
             d.grade_level,
             d.class_section,
             d.publish_date,
@@ -4532,16 +4549,17 @@ export async function onRequest(context: EventContext): Promise<Response> {
           const wr = await db
             .prepare(`
               INSERT INTO work_items (
-                title, description, student_name, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+                title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
                 content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
                 thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids,
                 keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, url_slug, created_by, approved_by, is_sample
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `)
             .bind(
               d.title,
               d.description,
               d.student_name,
+              d.student_avatar_url,
               d.grade_level,
               d.class_section,
               d.publish_date,
