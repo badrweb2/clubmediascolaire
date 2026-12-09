@@ -54,7 +54,11 @@ import { AdminLayout } from './AdminLayout.tsx';
 import { ConfirmDeleteDropdown } from '../../components/ConfirmDeleteDropdown.tsx';
 import { ConfirmActionDropdown } from '../../components/ConfirmActionDropdown.tsx';
 import { SocialBrandIcon, getSocialBrandColor } from '../../components/SocialBrandIcon.tsx';
-import { CertificateDocumentView } from '../../components/CompetitionPrintModals.tsx';
+import {
+  CertificateDocumentView,
+  CertificatePrintModal,
+  CompetitionMinutesModal,
+} from '../../components/CompetitionPrintModals.tsx';
 import {
   CONTENT_TYPE_LABELS,
   isSafeUrl,
@@ -95,6 +99,7 @@ import {
   parseSocialLinksJson,
   parseStudentBadgesJson,
   resolveAnnouncementDurationSec,
+  resolveEffectiveCompetitionStatus,
 } from '../../lib/settingsDefaults.ts';
 import {
   BACKGROUND_BANK,
@@ -119,6 +124,7 @@ import type {
   AdminPermission,
   AdminUserSummary,
   CompetitionItem,
+  CompetitionPublicView,
   CustomNavItem,
   EventsCardRadius,
   EventsCardShadow,
@@ -315,6 +321,15 @@ export function AdminSettingsPage() {
   const [clubsList, setClubsList] = useState<SchoolClubItem[]>(DEFAULT_SCHOOL_CLUBS);
   const [badgeRulesList, setBadgeRulesList] = useState<StudentBadgeRule[]>(DEFAULT_STUDENT_BADGES);
   const [competitionsList, setCompetitionsList] = useState<CompetitionItem[]>(DEFAULT_COMPETITIONS);
+  const [adminCompetitionsMap, setAdminCompetitionsMap] = useState<
+    Record<string, CompetitionPublicView>
+  >({});
+  const [selectedPrintCompId, setSelectedPrintCompId] = useState<string>('');
+  const [minutesCompModal, setMinutesCompModal] = useState<CompetitionPublicView | null>(null);
+  const [certPrintModal, setCertPrintModal] = useState<{
+    comp: CompetitionPublicView;
+    workId?: number | null;
+  } | null>(null);
   const [nomineeWorks, setNomineeWorks] = useState<WorkItem[]>([]);
   const [nomineeSearch, setNomineeSearch] = useState('');
   const [nomineeCornerFilter, setNomineeCornerFilter] = useState('all');
@@ -448,6 +463,20 @@ export function AdminSettingsPage() {
       .catch(() => {});
   }, [apiFetch, canManageSettings]);
 
+  const loadAdminCompetitions = useCallback(() => {
+    if (!canManageSettings) return;
+    apiFetch<{ items: CompetitionPublicView[] }>('/api/admin/competitions')
+      .then((res) => {
+        const map: Record<string, CompetitionPublicView> = {};
+        for (const item of res.items || []) {
+          map[item.id] = item;
+        }
+        setAdminCompetitionsMap(map);
+        setSelectedPrintCompId((prev) => prev || res.items?.[0]?.id || '');
+      })
+      .catch(() => {});
+  }, [apiFetch, canManageSettings]);
+
   const loadUsers = useCallback(() => {
     if (!canManageUsers || auth.envManaged) return;
     setUsersLoading(true);
@@ -462,7 +491,35 @@ export function AdminSettingsPage() {
     loadRadioRequests();
     loadComments();
     loadNomineeWorks();
-  }, [loadSettings, loadRadioRequests, loadComments, loadNomineeWorks]);
+    loadAdminCompetitions();
+  }, [loadSettings, loadRadioRequests, loadComments, loadNomineeWorks, loadAdminCompetitions]);
+
+  const buildCompetitionPrintView = (comp: CompetitionItem): CompetitionPublicView => {
+    const serverComp = adminCompetitionsMap[comp.id];
+    const workLookup = new Map<number, WorkItem>();
+    for (const w of nomineeWorks) workLookup.set(w.id, w);
+    const liveVotesMap = new Map<number, number>();
+    for (const nom of serverComp?.nominees || []) {
+      workLookup.set(nom.work.id, nom.work);
+      liveVotesMap.set(nom.work.id, nom.votes);
+    }
+    const nominees = comp.work_ids
+      .map((wid) => workLookup.get(wid))
+      .filter((w): w is WorkItem => Boolean(w))
+      .map((work) => ({
+        work,
+        votes: liveVotesMap.get(work.id) ?? 0,
+      }))
+      .sort((a, b) => b.votes - a.votes || a.work.id - b.work.id);
+
+    return {
+      ...comp,
+      effective_status: resolveEffectiveCompetitionStatus(comp),
+      total_votes: nominees.reduce((sum, n) => sum + n.votes, 0),
+      user_voted_work_id: null,
+      nominees,
+    };
+  };
 
   useEffect(() => {
     loadUsers();
@@ -8265,21 +8322,45 @@ export function AdminSettingsPage() {
                                 <span>صفحة مستقلة (/competition?id={comp.id})</span>
                               </a>
                             </div>
-                            <ConfirmDeleteDropdown
-                              message={`هل تريد حذف المسابقة «${comp.title || idx + 1}»؟`}
-                              onConfirm={() =>
-                                setCompetitionsList((prev) => prev.filter((_, i) => i !== idx))
-                              }
-                              renderTrigger={({ onClick }) => (
-                                <button
-                                  type="button"
-                                  onClick={onClick}
-                                  className="p-1.5 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            />
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setMinutesCompModal(buildCompetitionPrintView(comp))}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-[11px] font-bold text-[#1E40AF] hover:bg-blue-100 cursor-pointer"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>محضر النتائج</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const view = buildCompetitionPrintView(comp);
+                                  setCertPrintModal({
+                                    comp: view,
+                                    workId: view.nominees[0]?.work.id ?? null,
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                              >
+                                <Award className="w-3.5 h-3.5 text-amber-700" />
+                                <span>طباعة شهادة التفوق</span>
+                              </button>
+                              <ConfirmDeleteDropdown
+                                message={`هل تريد حذف المسابقة «${comp.title || idx + 1}»؟`}
+                                onConfirm={() =>
+                                  setCompetitionsList((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                renderTrigger={({ onClick }) => (
+                                  <button
+                                    type="button"
+                                    onClick={onClick}
+                                    className="p-1.5 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              />
+                            </div>
                           </div>
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -8634,14 +8715,45 @@ export function AdminSettingsPage() {
 
                 {/* 4B. Competition Official Results Minutes Settings */}
                 <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-                  <div>
-                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
-                      <FileText className="w-5 h-5 text-[#1E40AF]" />
-                      <span>إعدادات محضر نتائج المسابقات الجاهز للطباعة</span>
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-1">
-                      تُستخدم هذه البيانات في ورقة النتائج الرسمية القابلة للطباعة من صفحة المسابقات لتوثيق الأنشطة المدرسية.
-                    </p>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                        <FileText className="w-5 h-5 text-[#1E40AF]" />
+                        <span>إعدادات واستخراج محضر نتائج المسابقات الجاهز للطباعة</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-1">
+                        تُستخدم هذه البيانات في ورقة النتائج الرسمية القابلة للطباعة من لوحة الإعدادات فقط لتوثيق الأنشطة المدرسية.
+                      </p>
+                    </div>
+                    {competitionsList.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={selectedPrintCompId || competitionsList[0]?.id || ''}
+                          onChange={(e) => setSelectedPrintCompId(e.target.value)}
+                          aria-label="اختر المسابقة لطباعة المحضر أو الشهادة"
+                          className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium max-w-[240px]"
+                        >
+                          {competitionsList.map((c, cIdx) => (
+                            <option key={c.id} value={c.id}>
+                              {c.title || `مسابقة #${cIdx + 1}`}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targetComp =
+                              competitionsList.find((c) => c.id === selectedPrintCompId) ||
+                              competitionsList[0];
+                            if (targetComp) setMinutesCompModal(buildCompetitionPrintView(targetComp));
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1E40AF] text-white text-xs font-bold hover:bg-[#1E3A8A] cursor-pointer shrink-0"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>معاينة وطباعة محضر النتائج</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -8700,23 +8812,46 @@ export function AdminSettingsPage() {
                         <span>إعدادات وتخصيص شهادة التفوق في المسابقات (الدائمة والمؤقتة)</span>
                       </h2>
                       <p className="text-xs text-slate-500 mt-1">
-                        عدّل الشعار، العنوان، النص، الختم، والتوقيع ثم احفظ إعدادات الشواهد لتصبح معتمدة تلقائياً عند طباعة شهادة أي مسابقة.
+                        عدّل الشعار، العنوان، النص، الختم، والتوقيع ثم احفظ إعدادات الشواهد لتصبح معتمدة تلقائياً عند الطباعة من الإعدادات.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() =>
-                        persistSettings(
-                          undefined,
-                          'تم حفظ إعدادات الشواهد ومحاضر النتائج واعتمادها في كافة الشواهد بنجاح.'
-                        )
-                      }
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-700 text-white text-xs sm:text-sm font-bold shadow-xs hover:bg-amber-800 disabled:opacity-60 cursor-pointer shrink-0"
-                    >
-                      <Save className="w-4 h-4" />
-                      <span>{saving ? 'جاري الحفظ...' : 'حفظ إعدادات الشواهد'}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {competitionsList.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targetComp =
+                              competitionsList.find((c) => c.id === selectedPrintCompId) ||
+                              competitionsList[0];
+                            if (targetComp) {
+                              const view = buildCompetitionPrintView(targetComp);
+                              setCertPrintModal({
+                                comp: view,
+                                workId: view.nominees[0]?.work.id ?? null,
+                              });
+                            }
+                          }}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs sm:text-sm font-bold hover:bg-amber-100 cursor-pointer"
+                        >
+                          <Printer className="w-4 h-4 text-amber-700" />
+                          <span>طباعة شهادة التفوق</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() =>
+                          persistSettings(
+                            undefined,
+                            'تم حفظ إعدادات الشواهد ومحاضر النتائج واعتمادها في كافة الشواهد بنجاح.'
+                          )
+                        }
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-700 text-white text-xs sm:text-sm font-bold shadow-xs hover:bg-amber-800 disabled:opacity-60 cursor-pointer"
+                      >
+                        <Save className="w-4 h-4" />
+                        <span>{saving ? 'جاري الحفظ...' : 'حفظ إعدادات الشواهد'}</span>
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -9542,6 +9677,20 @@ export function AdminSettingsPage() {
           </div>
         )}
       </div>
+
+      <CompetitionMinutesModal
+        open={Boolean(minutesCompModal)}
+        competition={minutesCompModal}
+        settings={form}
+        onClose={() => setMinutesCompModal(null)}
+      />
+      <CertificatePrintModal
+        open={Boolean(certPrintModal)}
+        competition={certPrintModal?.comp ?? null}
+        initialWorkId={certPrintModal?.workId ?? null}
+        settings={form}
+        onClose={() => setCertPrintModal(null)}
+      />
     </AdminLayout>
   );
 }

@@ -3830,6 +3830,46 @@ export async function onRequest(context: EventContext): Promise<Response> {
       }
     }
 
+    if (method === 'GET' && path === '/api/admin/competitions') {
+      if (!hasPermissionD1(auth, 'manage_settings')) {
+        return jsonResponse({ error: 'ليس لديك صلاحية إدارة إعدادات المسابقات.' }, 403);
+      }
+      const settings = await getSettingsD1(db);
+      const competitions = parseCompetitionsJson(settings.competitions_json);
+      const [allWorks, voteCountsRes] = await Promise.all([
+        queryWorksD1(db, '', [], CUSTOM_WORK_ORDER_SQL),
+        db
+          .prepare(`SELECT competition_id, work_id, COUNT(*) AS cnt FROM competition_votes GROUP BY competition_id, work_id`)
+          .all<{ competition_id: string; work_id: number; cnt: number }>(),
+      ]);
+      const workById = new Map<number, WorkItem>(allWorks.map((w) => [w.id, w]));
+      const votesMap = new Map<string, Map<number, number>>();
+      for (const r of voteCountsRes.results || []) {
+        let compMap = votesMap.get(r.competition_id);
+        if (!compMap) {
+          compMap = new Map<number, number>();
+          votesMap.set(r.competition_id, compMap);
+        }
+        compMap.set(Number(r.work_id), Number(r.cnt));
+      }
+      const items: CompetitionPublicView[] = competitions.map((comp) => {
+        const compVotes = votesMap.get(comp.id);
+        const nominees = comp.work_ids
+          .map((wid) => workById.get(wid))
+          .filter((w): w is WorkItem => Boolean(w))
+          .map((work) => ({ work, votes: compVotes?.get(work.id) || 0 }))
+          .sort((a, b) => b.votes - a.votes || a.work.id - b.work.id);
+        return {
+          ...comp,
+          effective_status: resolveEffectiveCompetitionStatus(comp),
+          total_votes: nominees.reduce((sum, n) => sum + n.votes, 0),
+          user_voted_work_id: null,
+          nominees,
+        };
+      });
+      return jsonResponse({ items });
+    }
+
     if (path === '/api/admin/settings') {
       if (!hasPermissionD1(auth, 'manage_settings')) {
         return jsonResponse({ error: 'ليس لديك صلاحية إدارة إعدادات المنصة.' }, 403);

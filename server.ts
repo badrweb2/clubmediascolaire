@@ -2608,6 +2608,50 @@ app.delete('/api/admin/categories/:id', requirePermission('manage_categories'), 
   res.json({ categories: getCategoriesWithCounts(false) });
 });
 
+// ---------- Admin Competitions (for results minutes & certificates) ----------
+app.get('/api/admin/competitions', requirePermission('manage_settings'), (_req, res) => {
+  const settings = getSettings();
+  const competitions = parseCompetitionsJson(settings.competitions_json);
+  const allWorks = queryWorksWithJoins('', [], CUSTOM_WORK_ORDER_SQL);
+  const workById = new Map<number, WorkItem>(allWorks.map((w) => [w.id, w]));
+
+  const voteCountsRows = db
+    .prepare(`SELECT competition_id, work_id, COUNT(*) AS cnt FROM competition_votes GROUP BY competition_id, work_id`)
+    .all() as Array<{ competition_id: string; work_id: number; cnt: number }>;
+
+  const votesMap = new Map<string, Map<number, number>>();
+  for (const r of voteCountsRows) {
+    let compMap = votesMap.get(r.competition_id);
+    if (!compMap) {
+      compMap = new Map<number, number>();
+      votesMap.set(r.competition_id, compMap);
+    }
+    compMap.set(Number(r.work_id), Number(r.cnt));
+  }
+
+  const items: CompetitionPublicView[] = competitions.map((comp) => {
+    const compVotes = votesMap.get(comp.id);
+    const nominees = comp.work_ids
+      .map((wid) => workById.get(wid))
+      .filter((w): w is WorkItem => Boolean(w))
+      .map((work) => ({
+        work,
+        votes: compVotes?.get(work.id) || 0,
+      }))
+      .sort((a, b) => b.votes - a.votes || a.work.id - b.work.id);
+
+    return {
+      ...comp,
+      effective_status: resolveEffectiveCompetitionStatus(comp),
+      total_votes: nominees.reduce((sum, n) => sum + n.votes, 0),
+      user_voted_work_id: null,
+      nominees,
+    };
+  });
+
+  res.json({ items });
+});
+
 // ---------- Admin Settings ----------
 app.get('/api/admin/settings', requirePermission('manage_settings'), (_req, res) => {
   res.json({ settings: getSettings() });
