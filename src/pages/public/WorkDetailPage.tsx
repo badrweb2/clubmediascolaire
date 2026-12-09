@@ -23,7 +23,8 @@ import {
 } from '../../lib/mediaUtils.ts';
 import { getCornerTargetForCategory } from '../../lib/categoryMapping.ts';
 import { hasLikedWork, markWorkLiked, unmarkWorkLiked } from '../../lib/likesClient.ts';
-import { isSettingEnabled } from '../../lib/settingsDefaults.ts';
+import { isSettingEnabled, parseClubsListJson } from '../../lib/settingsDefaults.ts';
+import { resolveOgMetadataForRoute } from '../../lib/ogMeta.ts';
 import { resolveBackgroundStyle, resolveCardRadiusClass } from '../../lib/themePresets.ts';
 import type {
   CommentsPlacement,
@@ -134,6 +135,45 @@ export function WorkDetailPage({
       active = false;
     };
   }, [workId, workType, workSlugPath]);
+
+  useEffect(() => {
+    if (!item || typeof document === 'undefined') return;
+    const origin = window.location.origin;
+    const currentPath = getWorkDetailPath(item);
+    const meta = resolveOgMetadataForRoute({
+      pathname: currentPath,
+      origin,
+      settings,
+      work: item,
+    });
+    const prevTitle = document.title;
+    document.title = meta.title;
+
+    const upsertMeta = (attr: 'name' | 'property', key: string, value: string) => {
+      let el = document.head.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', value);
+    };
+
+    upsertMeta('name', 'description', meta.description);
+    upsertMeta('property', 'og:type', meta.type);
+    upsertMeta('property', 'og:title', meta.title);
+    upsertMeta('property', 'og:description', meta.description);
+    upsertMeta('property', 'og:url', meta.url);
+    if (meta.image) upsertMeta('property', 'og:image', meta.image);
+    upsertMeta('name', 'twitter:card', meta.image ? 'summary_large_image' : 'summary');
+    upsertMeta('name', 'twitter:title', meta.title);
+    upsertMeta('name', 'twitter:description', meta.description);
+    if (meta.image) upsertMeta('name', 'twitter:image', meta.image);
+
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [item, settings]);
 
   const backTarget = useMemo(() => {
     if (lastPublicRoute && !parseWorkDetailRoute(lastPublicRoute).isWorkRoute) {
@@ -338,14 +378,32 @@ export function WorkDetailPage({
           </button>
 
           {showShare && (
-            <button
-              type="button"
-              onClick={handleCopyShare}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
-            >
-              {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Share2 className="w-4 h-4" />}
-              <span>{copied ? 'تم نسخ رابط المشاركة' : 'مشاركة رابط الإنتاج'}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleCopyShare}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Share2 className="w-4 h-4" />}
+                <span>{copied ? 'تم نسخ رابط المشاركة' : 'مشاركة رابط الإنتاج'}</span>
+              </button>
+
+              {isSettingEnabled(settings.whatsapp_preview_enabled) && (
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(
+                    `${item.title}${showStudentName && item.student_name ? ` — ${item.student_name}` : ''}\n${
+                      typeof window !== 'undefined' ? window.location.href : getWorkDetailPath(item)
+                    }`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition-colors"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>مشاركة عبر واتساب</span>
+                </a>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -656,10 +714,31 @@ export function WorkDetailPage({
               )}
               {showGradeSection && item.class_section && (
                 <div className="py-3 flex items-start justify-between gap-4">
-                  <dt className="text-slate-500 shrink-0">القسم / النادي</dt>
+                  <dt className="text-slate-500 shrink-0">القسم الدراسي</dt>
                   <dd className="font-medium text-slate-900 text-left">{item.class_section}</dd>
                 </div>
               )}
+              {item.club_id && (() => {
+                const matched =
+                  matchingClubs.find((c) => c.id === item.club_id) ||
+                  parseClubsListJson(settings.clubs_list_json).find((c) => c.id === item.club_id);
+                if (!matched) return null;
+                return (
+                  <div className="py-3 flex items-start justify-between gap-4">
+                    <dt className="text-slate-500 shrink-0">النادي المدرسي</dt>
+                    <dd className="font-medium text-slate-900 text-left">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/clubs/${encodeURIComponent(matched.slug || matched.id)}`)}
+                        className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        <span>{matched.name}</span>
+                      </button>
+                    </dd>
+                  </div>
+                );
+              })()}
               <div className="py-3 flex items-start justify-between gap-4">
                 <dt className="text-slate-500 shrink-0">تاريخ النشر</dt>
                 <dd className="font-medium text-slate-900 text-left tabular-nums">
@@ -709,7 +788,7 @@ export function WorkDetailPage({
                       <button
                         key={club.id}
                         type="button"
-                        onClick={() => navigate(`/clubs?club=${encodeURIComponent(club.slug || club.id)}`)}
+                        onClick={() => navigate(`/clubs/${encodeURIComponent(club.slug || club.id)}`)}
                         className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
                       >
                         <Users className="w-3 h-3" />

@@ -226,8 +226,11 @@ function RouterView() {
   } else if (pathname === '/series') {
     publicContent = <SeriesPage />;
     routeBgRaw = settings.bg_pages || settings.bg_site;
-  } else if (pathname === '/clubs') {
-    publicContent = <ClubsPage />;
+  } else if (pathname === '/clubs' || pathname.startsWith('/clubs/')) {
+    const slugFromPath = pathname.startsWith('/clubs/')
+      ? decodeURIComponent(pathname.replace('/clubs/', '').split('/')[0] || '')
+      : '';
+    publicContent = <ClubsPage initialClubSlug={slugFromPath || undefined} />;
     routeBgRaw = settings.bg_pages || settings.bg_site;
   } else if (pathname === '/about') {
     publicContent = <AboutPage />;

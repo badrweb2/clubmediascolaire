@@ -3,7 +3,7 @@ import type { UiSoundPreset } from '../types.ts';
 let audioCtx: AudioContext | null = null;
 let soundsEnabled = true;
 let activePreset: UiSoundPreset = 'classic';
-let lastClickAt = 0;
+let lastUiSoundAt = 0;
 let initializedListener = false;
 
 const VALID_PRESETS = new Set<UiSoundPreset>(['classic', 'soft', 'chime', 'playful', 'crisp']);
@@ -216,8 +216,8 @@ function triggerNavTone(ctx: AudioContext, preset: UiSoundPreset): void {
 export function playClickSound(): void {
   if (!soundsEnabled) return;
   const nowMs = Date.now();
-  if (nowMs - lastClickAt < 45) return;
-  lastClickAt = nowMs;
+  if (nowMs - lastUiSoundAt < 240) return;
+  lastUiSoundAt = nowMs;
 
   const presetSnapshot = activePreset;
   void ensureReadyAudioContext().then((ctx) => {
@@ -232,6 +232,9 @@ export function playClickSound(): void {
 
 export function playNavSound(): void {
   if (!soundsEnabled) return;
+  const nowMs = Date.now();
+  if (nowMs - lastUiSoundAt < 320) return;
+  lastUiSoundAt = nowMs;
 
   const presetSnapshot = activePreset;
   void ensureReadyAudioContext().then((ctx) => {

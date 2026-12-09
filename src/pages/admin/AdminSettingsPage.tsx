@@ -13,6 +13,7 @@ import {
   ExternalLink,
   EyeOff,
   FileSpreadsheet,
+  FileText,
   Image as ImageIcon,
   Images,
   Info,
@@ -27,11 +28,14 @@ import {
   Palette,
   Play,
   Plus,
+  Printer,
   Radio,
   RotateCcw,
   Save,
   Search,
+  Share2,
   Shield,
+  ShieldCheck,
   Shuffle,
   Sliders,
   Sparkles,
@@ -50,6 +54,7 @@ import { AdminLayout } from './AdminLayout.tsx';
 import { ConfirmDeleteDropdown } from '../../components/ConfirmDeleteDropdown.tsx';
 import { ConfirmActionDropdown } from '../../components/ConfirmActionDropdown.tsx';
 import { SocialBrandIcon, getSocialBrandColor } from '../../components/SocialBrandIcon.tsx';
+import { CertificateDocumentView } from '../../components/CompetitionPrintModals.tsx';
 import {
   CONTENT_TYPE_LABELS,
   isSafeUrl,
@@ -67,6 +72,7 @@ import {
   DEFAULT_SCHOOL_CLUBS,
   DEFAULT_SERIES_ITEMS,
   DEFAULT_SOCIAL_LINKS,
+  DEFAULT_STUDENT_BADGES,
   EVENTS_CARD_THEME_OPTIONS,
   GALLERY_LAYOUT_OPTIONS,
   RADIO_THEME_OPTIONS,
@@ -87,6 +93,7 @@ import {
   parseRadioScheduleJson,
   parseSeriesItemsJson,
   parseSocialLinksJson,
+  parseStudentBadgesJson,
   resolveAnnouncementDurationSec,
 } from '../../lib/settingsDefaults.ts';
 import {
@@ -125,8 +132,11 @@ import type {
   RadioRequestItem,
   RadioScheduleItem,
   SchoolClubItem,
+  SchoolClubMemberItem,
   SocialIconKey,
   SocialLinkItem,
+  StudentBadgeMetricKey,
+  StudentBadgeRule,
   UiSoundPreset,
   WorkCommentItem,
   WorkItem,
@@ -235,7 +245,36 @@ const BACKGROUND_FIELDS: Array<{
   },
 ];
 
-type SettingsTab = 'identity' | 'sections' | 'community' | 'radio' | 'about' | 'security';
+type SettingsTab =
+  | 'identity'
+  | 'sections'
+  | 'community'
+  | 'clubs'
+  | 'competitions'
+  | 'radio'
+  | 'about'
+  | 'security';
+
+const VALID_SETTINGS_TABS: SettingsTab[] = [
+  'identity',
+  'sections',
+  'community',
+  'clubs',
+  'competitions',
+  'radio',
+  'about',
+  'security',
+];
+
+const BADGE_METRIC_LABELS: Record<StudentBadgeMetricKey, string> = {
+  audio_works: 'عدد الإنتاجات الصوتية والإذاعية المنشورة',
+  project_works: 'عدد المشاريع العلمية والتجارب والعروض',
+  club_active: 'عدد المشاركات أو العضوية في الأندية المدرسية',
+  comp_podium_or_votes: 'عدد الترشيحات أو الأصوات بالمسابقات المدرسية',
+  comp_winner: 'التتويج بالمركز الأول في مسابقة مدرسية',
+  total_works: 'إجمالي الإنتاجات المنشورة للتلميذ',
+  featured_or_views: 'عدد الأعمال المميزة أو تخطي عتبة المشاهدات',
+};
 
 export function AdminSettingsPage() {
   const {
@@ -252,9 +291,14 @@ export function AdminSettingsPage() {
   const canManageSettings = hasPermission('manage_settings');
   const canManageUsers = hasPermission('manage_users');
 
-  const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
-    canManageSettings ? 'identity' : 'security'
-  );
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
+    if (!canManageSettings) return 'security';
+    if (typeof window !== 'undefined') {
+      const qTab = new URLSearchParams(window.location.search).get('tab') as SettingsTab | null;
+      if (qTab && VALID_SETTINGS_TABS.includes(qTab)) return qTab;
+    }
+    return 'identity';
+  });
   const [form, setForm] = useState<PlatformSettings>(DEFAULT_PLATFORM_SETTINGS);
   const [faqItems, setFaqItems] = useState<FaqItem[]>(() =>
     parseFaqJson(DEFAULT_PLATFORM_SETTINGS.about_faq_json)
@@ -269,6 +313,7 @@ export function AdminSettingsPage() {
   const [scheduleList, setScheduleList] = useState<RadioScheduleItem[]>(DEFAULT_RADIO_SCHEDULE);
   const [seriesList, setSeriesList] = useState<WorkSeriesItem[]>(DEFAULT_SERIES_ITEMS);
   const [clubsList, setClubsList] = useState<SchoolClubItem[]>(DEFAULT_SCHOOL_CLUBS);
+  const [badgeRulesList, setBadgeRulesList] = useState<StudentBadgeRule[]>(DEFAULT_STUDENT_BADGES);
   const [competitionsList, setCompetitionsList] = useState<CompetitionItem[]>(DEFAULT_COMPETITIONS);
   const [nomineeWorks, setNomineeWorks] = useState<WorkItem[]>([]);
   const [nomineeSearch, setNomineeSearch] = useState('');
@@ -371,6 +416,7 @@ export function AdminSettingsPage() {
         setScheduleList(parseRadioScheduleJson(res.settings.radio_schedule_json));
         setSeriesList(parseSeriesItemsJson(res.settings.series_items_json));
         setClubsList(parseClubsListJson(res.settings.clubs_list_json));
+        setBadgeRulesList(parseStudentBadgesJson(res.settings.student_badges_config_json));
         setCompetitionsList(parseCompetitionsJson(res.settings.competitions_json));
       })
       .catch(() => {})
@@ -496,27 +542,60 @@ export function AdminSettingsPage() {
           title: s.title.trim(),
           description: s.description.trim(),
           cover_url: normalizeImageUrl(s.cover_url || ''),
+          media_url: (s.media_url || '').trim(),
           accent_color: /^#[0-9a-fA-F]{6}$/.test(s.accent_color || '') ? s.accent_color : '#1E40AF',
           enabled: s.enabled !== false,
         }))
         .filter((s) => s.title);
 
-      const cleanedClubs = clubsList
-        .map((c, idx) => ({
-          id: c.id?.trim() || `club-${idx + 1}`,
-          name: c.name.trim(),
-          slug: c.slug?.trim() || `club-${idx + 1}`,
-          tagline: c.tagline.trim(),
-          goals: c.goals.trim(),
-          supervisor: c.supervisor.trim(),
-          members: Array.isArray(c.members) ? c.members.map((m) => m.trim()).filter(Boolean) : [],
-          category_ids: Array.isArray(c.category_ids) ? c.category_ids : [],
-          accent_color: /^#[0-9a-fA-F]{6}$/.test(c.accent_color || '') ? c.accent_color : '#1E40AF',
-          emblem: c.emblem?.trim() || 'users',
-          cover_url: normalizeImageUrl(c.cover_url || ''),
-          enabled: c.enabled !== false,
-        }))
+      const cleanedClubs: SchoolClubItem[] = clubsList
+        .map((c, idx) => {
+          const cleanMembers: SchoolClubMemberItem[] = Array.isArray(c.members)
+            ? (c.members as unknown[])
+                .map((m) => {
+                  if (typeof m === 'string') {
+                    return { name: m.trim(), avatar_url: '' };
+                  }
+                  const obj = (m && typeof m === 'object' ? m : {}) as Partial<SchoolClubMemberItem>;
+                  const av = normalizeImageUrl((obj.avatar_url || '').trim());
+                  return {
+                    name: (obj.name || '').trim(),
+                    avatar_url: av && isSafeUrl(av) ? av : '',
+                  };
+                })
+                .filter((m) => Boolean(m.name))
+            : [];
+          return {
+            id: c.id?.trim() || `club-${idx + 1}`,
+            name: c.name.trim(),
+            slug: c.slug?.trim() || `club-${idx + 1}`,
+            tagline: c.tagline.trim(),
+            goals: c.goals.trim(),
+            founded_at: (c.founded_at || '').trim(),
+            components: (c.components || '').trim(),
+            supervisor: c.supervisor.trim(),
+            members: cleanMembers,
+            category_ids: Array.isArray(c.category_ids) ? c.category_ids : [],
+            accent_color: /^#[0-9a-fA-F]{6}$/.test(c.accent_color || '') ? c.accent_color : '#1E40AF',
+            emblem: c.emblem?.trim() || 'users',
+            cover_url: normalizeImageUrl(c.cover_url || ''),
+            enabled: c.enabled !== false,
+          };
+        })
         .filter((c) => c.name);
+
+      const cleanedBadges: StudentBadgeRule[] = badgeRulesList
+        .map((b, idx) => ({
+          id: b.id?.trim() || `badge-${idx + 1}`,
+          label: b.label.trim(),
+          description: (b.description || '').trim(),
+          icon: b.icon?.trim() || 'award',
+          accent_color: /^#[0-9a-fA-F]{6}$/.test(b.accent_color || '') ? b.accent_color : '#1E40AF',
+          metric_key: b.metric_key || 'total_works',
+          threshold: Math.max(1, Math.floor(Number(b.threshold) || 1)),
+          enabled: b.enabled !== false,
+        }))
+        .filter((b) => b.label);
 
       const cleanedCompetitions = competitionsList
         .map((comp, idx) => ({
@@ -541,6 +620,12 @@ export function AdminSettingsPage() {
         logo_url: normalizeImageUrl(merged.logo_url),
         radio_logo_url: normalizeImageUrl(merged.radio_logo_url),
         radio_on_air_image_url: normalizeImageUrl(merged.radio_on_air_image_url || ''),
+        whatsapp_preview_fallback_image: normalizeImageUrl(
+          merged.whatsapp_preview_fallback_image || ''
+        ),
+        cert_logo_url: normalizeImageUrl(merged.cert_logo_url || ''),
+        cert_stamp_url: normalizeImageUrl(merged.cert_stamp_url || ''),
+        cert_signature_url: normalizeImageUrl(merged.cert_signature_url || ''),
         bg_site: normalizeBackgroundValue(merged.bg_site),
         bg_home: normalizeBackgroundValue(merged.bg_home),
         bg_pages: normalizeBackgroundValue(merged.bg_pages),
@@ -560,6 +645,7 @@ export function AdminSettingsPage() {
         radio_schedule_json: JSON.stringify(cleanedSchedule),
         series_items_json: JSON.stringify(cleanedSeries),
         clubs_list_json: JSON.stringify(cleanedClubs),
+        student_badges_config_json: JSON.stringify(cleanedBadges),
         competitions_json: JSON.stringify(cleanedCompetitions),
       };
 
@@ -579,6 +665,7 @@ export function AdminSettingsPage() {
       setScheduleList(parseRadioScheduleJson(res.settings.radio_schedule_json));
       setSeriesList(parseSeriesItemsJson(res.settings.series_items_json));
       setClubsList(parseClubsListJson(res.settings.clubs_list_json));
+      setBadgeRulesList(parseStudentBadgesJson(res.settings.student_badges_config_json));
       setCompetitionsList(parseCompetitionsJson(res.settings.competitions_json));
       setUiSoundPreset(res.settings.ui_sound_preset);
       await refreshPublicBootstrap();
@@ -1127,7 +1214,9 @@ export function AdminSettingsPage() {
   }> = [
     { id: 'identity', label: 'الهوية والخلفيات والثيمات', icon: Palette, visible: canManageSettings },
     { id: 'sections', label: 'القائمة والأقسام وإعدادات أخرى', icon: LayoutTemplate, visible: canManageSettings },
-    { id: 'community', label: 'السلاسل والأندية والمسابقات والتعليقات', icon: Trophy, visible: canManageSettings },
+    { id: 'community', label: 'التعليقات والإهداءات والأوسمة والروابط', icon: MessageSquareHeart, visible: canManageSettings },
+    { id: 'clubs', label: 'ملفات الأندية المدرسية', icon: Users, visible: canManageSettings },
+    { id: 'competitions', label: 'المسابقات والشواهد', icon: Trophy, visible: canManageSettings },
     { id: 'radio', label: 'لوحة تحكم الراديو المباشر', icon: Radio, visible: canManageSettings },
     { id: 'about', label: 'حول المنصة والإشراف والأسئلة', icon: Info, visible: canManageSettings },
     {
@@ -4780,96 +4869,6 @@ export function AdminSettingsPage() {
                     </div>
                   </div>
                 </section>
-
-                {/* Backup & Restore Card */}
-                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-                  <div>
-                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
-                      <Download className="w-5 h-5 text-[#1E40AF]" />
-                      <span>النسخ الاحتياطي والاسترجاع الكامل للمنصة (Backup &amp; Restore)</span>
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                      تصدير جميع بيانات المنصة (الإعدادات، التصنيفات، الإنتاجات، وطلبات الإذاعة) في ملف JSON واحد لحفظه أو استرجاعه عند الانتقال لموسم دراسي جديد.
-                    </p>
-                  </div>
-
-                  {backupFeedback && (
-                    <div
-                      className={`p-3.5 rounded-xl border text-xs sm:text-sm flex items-center gap-2 ${
-                        backupFeedback.type === 'error'
-                          ? 'bg-rose-50 border-rose-200 text-rose-800'
-                          : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                      }`}
-                    >
-                      {backupFeedback.type === 'error' ? (
-                        <XCircle className="w-4 h-4 shrink-0" />
-                      ) : (
-                        <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      )}
-                      <span>{backupFeedback.text}</span>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-col justify-between gap-3">
-                      <div className="space-y-1">
-                        <div className="text-sm font-bold text-slate-900">
-                          تصدير نسخة احتياطية شاملة
-                        </div>
-                        <p className="text-xs text-slate-500 leading-relaxed">
-                          يحفظ نسخة آمنة من كافة محتويات المنصة وإعداداتها (دون كلمات المرور) في جهازك.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={backupBusy}
-                        onClick={handleExportBackup}
-                        className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E40AF] text-white text-xs sm:text-sm font-medium hover:bg-[#1E3A8A] disabled:opacity-60 cursor-pointer"
-                      >
-                        <Download className="w-4 h-4" />
-                        <span>{backupBusy ? 'جاري التجهيز...' : 'تنزيل ملف النسخة الاحتياطية (JSON)'}</span>
-                      </button>
-                    </div>
-
-                    <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/40 flex flex-col justify-between gap-3">
-                      <div className="space-y-1">
-                        <div className="text-sm font-bold text-slate-900">
-                          استرجاع نسخة احتياطية محفوظة
-                        </div>
-                        <p className="text-xs text-slate-600 leading-relaxed">
-                          اختر ملف JSON سبق تصديره لاسترجاع الإعدادات والتصنيفات والإنتاجات.
-                        </p>
-                      </div>
-                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                        <input
-                          type="file"
-                          accept="application/json,.json"
-                          onChange={(e) => setBackupImportFile(e.target.files?.[0] || null)}
-                          className="flex-1 text-xs text-slate-700 file:ml-2 file:px-3 file:py-1.5 file:rounded-lg file:border file:border-slate-300 file:bg-white file:text-xs file:font-medium cursor-pointer"
-                        />
-                        <ConfirmActionDropdown
-                          variant="warning"
-                          title="تأكيد استرجاع النسخة الاحتياطية"
-                          message="سيتم استبدال الإعدادات والتصنيفات والإنتاجات الحالية بمحتويات الملف المختار. هل تريد المتابعة؟"
-                          confirmLabel="نعم، استرجاع الآن"
-                          busy={backupBusy}
-                          onConfirm={handleRestoreBackup}
-                          renderTrigger={({ onClick }) => (
-                            <button
-                              type="button"
-                              disabled={!backupImportFile || backupBusy}
-                              onClick={onClick}
-                              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 cursor-pointer shrink-0"
-                            >
-                              <Upload className="w-3.5 h-3.5" />
-                              <span>استرجاع</span>
-                            </button>
-                          )}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </section>
               </div>
             )}
 
@@ -5160,7 +5159,7 @@ export function AdminSettingsPage() {
                         تظهر هذه الصورة في صندوق «يُبث الآن على الأثير:» بصفحة الإذاعة المستقلة؛ وعند تركه فارغاً تظهر صورة الغلاف الخاصة بالمقطع أو أيقونة القرص الدوار.
                       </p>
                     </div>
-                    <div className="sm:col-span-2">
+                    <div className="sm:col-span-2 space-y-3">
                       <label className="block text-xs font-medium text-slate-700 mb-1">
                         نص الشريط الإخباري أسفل مشغل الراديو
                       </label>
@@ -5172,7 +5171,22 @@ export function AdminSettingsPage() {
                         }
                         className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm"
                       />
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        <label className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={form.radio_ticker_marquee !== '0'}
+                            onChange={() =>
+                              setForm((f) => ({
+                                ...f,
+                                radio_ticker_marquee:
+                                  f.radio_ticker_marquee === '0' ? '1' : '0',
+                              }))
+                            }
+                            className="w-4 h-4 accent-[#1E40AF]"
+                          />
+                          <span>تفعيل الشريط المتحرك المتواصل للإهداءات والتعليقات</span>
+                        </label>
                         <label className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
                           <input
                             type="checkbox"
@@ -5203,6 +5217,59 @@ export function AdminSettingsPage() {
                           />
                           <span>دمج العبارات التشجيعية المعتمدة تلقائياً بالتناوب داخل شريط الراديو</span>
                         </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl border border-blue-200/80 bg-blue-50/40">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">
+                            حجم خط صفحة الإذاعة المستقلة
+                          </label>
+                          <select
+                            value={form.radio_font_scale || 'normal'}
+                            onChange={(e) =>
+                              setForm((f) => ({ ...f, radio_font_scale: e.target.value }))
+                            }
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                          >
+                            <option value="compact">صغير ومدمج</option>
+                            <option value="normal">عادي (الافتراضي)</option>
+                            <option value="large">كبير ومريح للقراءة</option>
+                            <option value="xlarge">كبير جداً وواضح</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">
+                            تكبير خط صندوق الإهداءات والاقتراحات
+                          </label>
+                          <select
+                            value={form.radio_requests_font_scale || 'normal'}
+                            onChange={(e) =>
+                              setForm((f) => ({ ...f, radio_requests_font_scale: e.target.value }))
+                            }
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                          >
+                            <option value="compact">صغير ومدمج</option>
+                            <option value="normal">عادي (الافتراضي)</option>
+                            <option value="large">كبير (+25%)</option>
+                            <option value="xlarge">كبير جداً (+45%)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">
+                            سرعة الشريط المتحرك للإذاعة
+                          </label>
+                          <select
+                            value={form.radio_ticker_speed || 'normal'}
+                            onChange={(e) =>
+                              setForm((f) => ({ ...f, radio_ticker_speed: e.target.value }))
+                            }
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                          >
+                            <option value="slow">بطيء وهادئ</option>
+                            <option value="normal">متوسط (الافتراضي)</option>
+                            <option value="fast">سريع</option>
+                          </select>
+                        </div>
                       </div>
                     </div>
                     <div className="sm:col-span-2">
@@ -5755,247 +5822,25 @@ export function AdminSettingsPage() {
                   </div>
                 </section>
 
-                {/* Radio Dedications & Suggestions Settings + Admin Moderation Inbox */}
-                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-                  <div>
-                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                {/* Shortcut Banner to Dedicated Community Moderation Tab */}
+                <section className="bg-blue-50/60 border border-blue-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <h2 className="font-display text-base font-bold text-slate-900 flex items-center gap-2">
                       <MessageSquareHeart className="w-5 h-5 text-rose-600" />
-                      <span>صندوق الإهداءات والاقتراحات للإذاعة ومراجعة الرسائل</span>
+                      <span>مراجعة صندوق الإهداءات والاقتراحات الإذاعية</span>
                     </h2>
-                    <p className="text-xs text-slate-500 mt-1">
-                      يتيح للتلاميذ والأسر إرسال تحية أو اقتراح فقرة إذاعية عبر صفحة الإذاعة المستقلة لتصلك هنا للمراجعة والاعتماد.
+                    <p className="text-xs text-slate-600">
+                      تُدار جميع إعدادات صندوق الإهداءات والاقتراحات والموافقة عليها الآن ضمن تبويب «التعليقات والإهداءات والأوسمة والروابط» (يوجد حالياً {radioRequestsList.filter((r) => r.status === 'pending').length} رسالة بانتظار المراجعة).
                     </p>
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
-                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={form.radio_requests_enabled !== '0'}
-                        onChange={() =>
-                          setForm((f) => ({
-                            ...f,
-                            radio_requests_enabled:
-                              f.radio_requests_enabled === '0' ? '1' : '0',
-                          }))
-                        }
-                        className="w-4 h-4 accent-[#1E40AF]"
-                      />
-                      <span>تفعيل صندوق الإهداءات</span>
-                    </label>
-                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={form.radio_requests_show_approved !== '0'}
-                        onChange={() =>
-                          setForm((f) => ({
-                            ...f,
-                            radio_requests_show_approved:
-                              f.radio_requests_show_approved === '0' ? '1' : '0',
-                          }))
-                        }
-                        className="w-4 h-4 accent-[#1E40AF]"
-                      />
-                      <span>عرض الرسائل المعتمدة للزوار</span>
-                    </label>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">
-                        موضع الصندوق في صفحة الإذاعة
-                      </label>
-                      <select
-                        value={form.radio_requests_placement || 'radio_bottom'}
-                        onChange={(e) =>
-                          setForm((f) => ({ ...f, radio_requests_placement: e.target.value }))
-                        }
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
-                      >
-                        <option value="radio_bottom">أسفل مشغل الإذاعة</option>
-                        <option value="radio_side">بجانب مشغل الإذاعة</option>
-                        <option value="floating_btn">زر عائم بزاوية صفحة الإذاعة</option>
-                        <option value="both">بجانب المشغل / أسفل الصفحة مع زر عائم</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">
-                        نمط التصميم
-                      </label>
-                      <select
-                        value={form.radio_requests_style || 'glass'}
-                        onChange={(e) =>
-                          setForm((f) => ({ ...f, radio_requests_style: e.target.value }))
-                        }
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
-                      >
-                        <option value="glass">زجاجي متكامل مع الإذاعة</option>
-                        <option value="card">بطاقة قياسية واضحة</option>
-                        <option value="compact">مدمج ومختصر</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      عنوان صندوق الإهداءات والاقتراحات
-                    </label>
-                    <input
-                      type="text"
-                      value={form.radio_requests_title}
-                      onChange={(e) =>
-                        setForm((f) => ({ ...f, radio_requests_title: e.target.value }))
-                      }
-                      className="w-full px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-sm"
-                    />
-                  </div>
-
-                  {/* Moderation Queue */}
-                  <div className="pt-4 border-t border-slate-100 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {(
-                          [
-                            { id: 'all', label: `الكل (${radioRequestsList.length})` },
-                            {
-                              id: 'pending',
-                              label: `قيد المراجعة (${radioRequestsList.filter((r) => r.status === 'pending').length})`,
-                            },
-                            {
-                              id: 'approved',
-                              label: `معتمد (${radioRequestsList.filter((r) => r.status === 'approved').length})`,
-                            },
-                            {
-                              id: 'rejected',
-                              label: `مرفوض (${radioRequestsList.filter((r) => r.status === 'rejected').length})`,
-                            },
-                          ] as const
-                        ).map((tab) => (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            onClick={() => setRadioRequestsFilter(tab.id)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
-                              radioRequestsFilter === tab.id
-                                ? 'bg-[#1E40AF] text-white border-[#1E40AF]'
-                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                            }`}
-                          >
-                            {tab.label}
-                          </button>
-                        ))}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={loadRadioRequests}
-                        disabled={radioRequestsLoading}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>{radioRequestsLoading ? 'جاري التحديث...' : 'تحديث الرسائل'}</span>
-                      </button>
-                    </div>
-
-                    {radioRequestsList.filter(
-                      (r) => radioRequestsFilter === 'all' || r.status === radioRequestsFilter
-                    ).length === 0 ? (
-                      <div className="p-6 rounded-xl border border-slate-200 bg-slate-50 text-center text-xs text-slate-500">
-                        لا توجد رسائل إهداء أو اقتراحات في هذه القائمة حالياً.
-                      </div>
-                    ) : (
-                      <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
-                        {radioRequestsList
-                          .filter(
-                            (r) =>
-                              radioRequestsFilter === 'all' || r.status === radioRequestsFilter
-                          )
-                          .map((req) => {
-                            const statusBadge =
-                              req.status === 'approved'
-                                ? { label: 'معتمد ومنشور', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
-                                : req.status === 'rejected'
-                                  ? { label: 'مرفوض', cls: 'bg-rose-50 text-rose-700 border-rose-200' }
-                                  : { label: 'بانتظار المراجعة', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
-                            const typeLabel =
-                              req.request_type === 'dedication'
-                                ? 'إهداء وتحية'
-                                : 'اقتراح فقرة';
-                            const busyRow = radioRequestActionId === req.id;
-
-                            return (
-                              <div
-                                key={req.id}
-                                className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2"
-                              >
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span className="text-xs sm:text-sm font-bold text-slate-900">
-                                      {req.sender_name}
-                                    </span>
-                                    {req.sender_role && (
-                                      <span className="text-[11px] text-slate-500">
-                                        ({req.sender_role})
-                                      </span>
-                                    )}
-                                    <span className="text-[11px] px-2 py-0.5 rounded bg-blue-50 text-[#1E40AF] border border-blue-200">
-                                      {typeLabel}
-                                    </span>
-                                    <span className={`text-[11px] px-2 py-0.5 rounded border ${statusBadge.cls}`}>
-                                      {statusBadge.label}
-                                    </span>
-                                  </div>
-                                  <span className="text-[11px] text-slate-400 font-mono" dir="ltr">
-                                    {req.created_at.slice(0, 16).replace('T', ' ')}
-                                  </span>
-                                </div>
-
-                                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed bg-white p-2.5 rounded-lg border border-slate-200/80">
-                                  {req.message}
-                                </p>
-
-                                <div className="flex flex-wrap items-center justify-end gap-2">
-                                  {req.status !== 'approved' && (
-                                    <button
-                                      type="button"
-                                      disabled={busyRow}
-                                      onClick={() => handleUpdateRadioRequestStatus(req.id, 'approved')}
-                                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
-                                    >
-                                      <Check className="w-3.5 h-3.5" />
-                                      <span>اعتماد ونشر</span>
-                                    </button>
-                                  )}
-                                  {req.status !== 'rejected' && (
-                                    <button
-                                      type="button"
-                                      disabled={busyRow}
-                                      onClick={() => handleUpdateRadioRequestStatus(req.id, 'rejected')}
-                                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-medium hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
-                                    >
-                                      <X className="w-3.5 h-3.5" />
-                                      <span>رفض</span>
-                                    </button>
-                                  )}
-                                  <ConfirmDeleteDropdown
-                                    message="هل تريد حذف هذه الرسالة نهائياً؟"
-                                    onConfirm={() => handleDeleteRadioRequest(req.id)}
-                                    renderTrigger={({ onClick }) => (
-                                      <button
-                                        type="button"
-                                        disabled={busyRow}
-                                        onClick={onClick}
-                                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-rose-200 bg-white text-rose-700 text-xs font-medium hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                        <span>حذف</span>
-                                      </button>
-                                    )}
-                                  />
-                                </div>
-                              </div>
-                            );
-                          })}
-                      </div>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('community')}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1E40AF] text-white text-xs sm:text-sm font-semibold hover:bg-[#1E3A8A] cursor-pointer shrink-0"
+                  >
+                    <MessageSquareHeart className="w-4 h-4" />
+                    <span>الانتقال إلى التحكم في الإهداءات والتعليقات</span>
+                  </button>
                 </section>
               </div>
             )}
@@ -6223,7 +6068,7 @@ export function AdminSettingsPage() {
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                     <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
                       <input
                         type="checkbox"
@@ -6236,7 +6081,7 @@ export function AdminSettingsPage() {
                         }
                         className="w-4 h-4 accent-[#1E40AF]"
                       />
-                      <span>تفعيل صندوق الكلمات التشجيعية أسفل الأعمال</span>
+                      <span>تفعيل صندوق الكلمات التشجيعية</span>
                     </label>
                     <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
                       <input
@@ -6250,7 +6095,21 @@ export function AdminSettingsPage() {
                         }
                         className="w-4 h-4 accent-[#1E40AF]"
                       />
-                      <span>إظهار صفة الكاتب (ولي أمر / أستاذ / تلميذ)</span>
+                      <span>إظهار صفة الكاتب (ولي أمر / أستاذ)</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-amber-200 bg-amber-50/40 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.comments_auto_approve === '1'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            comments_auto_approve: f.comments_auto_approve === '1' ? '0' : '1',
+                          }))
+                        }
+                        className="w-4 h-4 accent-amber-600"
+                      />
+                      <span>نشر فوري دون انتظار المراجعة</span>
                     </label>
                     <div>
                       <label className="block text-xs font-medium text-slate-600 mb-1">
@@ -6764,6 +6623,820 @@ export function AdminSettingsPage() {
                   </div>
                 </section>
 
+                {/* 2B. Radio Dedications & Suggestions Moderation + Settings */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                      <MessageSquareHeart className="w-5 h-5 text-rose-600" />
+                      <span>صندوق الإهداءات والاقتراحات الإذاعية ومراجعة الرسائل</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      التحكم الكامل في استقبال إهداءات واقتراحات الإذاعة المدرسية، تكبير الخط، دمجها بالشريط المتحرك، واعتمادها قبل النشر.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.radio_requests_enabled !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            radio_requests_enabled: f.radio_requests_enabled === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>تفعيل صندوق الإهداءات والاقتراحات</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.radio_requests_show_approved !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            radio_requests_show_approved:
+                              f.radio_requests_show_approved === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>عرض الرسائل المعتمدة للزوار</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-amber-200 bg-amber-50/40 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.radio_requests_auto_approve === '1'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            radio_requests_auto_approve:
+                              f.radio_requests_auto_approve === '1' ? '0' : '1',
+                          }))
+                        }
+                        className="w-4 h-4 accent-amber-600"
+                      />
+                      <span>اعتماد ونشر الإهداءات تلقائياً (دون انتظار)</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        عنوان صندوق الإهداءات
+                      </label>
+                      <input
+                        type="text"
+                        value={form.radio_requests_title}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_requests_title: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        موضع الصندوق بصفحة الإذاعة
+                      </label>
+                      <select
+                        value={form.radio_requests_placement || 'radio_bottom'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_requests_placement: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="radio_bottom">أسفل مشغل الإذاعة</option>
+                        <option value="radio_side">بجانب مشغل الإذاعة</option>
+                        <option value="floating_btn">زر عائم بزاوية صفحة الإذاعة</option>
+                        <option value="both">بجانب المشغل / أسفل الصفحة مع زر عائم</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        نمط التصميم
+                      </label>
+                      <select
+                        value={form.radio_requests_style || 'glass'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_requests_style: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="glass">زجاجي متكامل مع الإذاعة</option>
+                        <option value="card">بطاقة قياسية واضحة</option>
+                        <option value="compact">مدمج ومختصر</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        حجم خط صندوق الإهداءات
+                      </label>
+                      <select
+                        value={form.radio_requests_font_scale || 'normal'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, radio_requests_font_scale: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="compact">صغير ومدمج</option>
+                        <option value="normal">عادي (الافتراضي)</option>
+                        <option value="large">كبير (+25%)</option>
+                        <option value="xlarge">كبير جداً (+45%)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Radio Moderation Queue */}
+                  <div className="pt-4 border-t border-slate-100 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'all', label: `الكل (${radioRequestsList.length})` },
+                            {
+                              id: 'pending',
+                              label: `قيد المراجعة (${radioRequestsList.filter((r) => r.status === 'pending').length})`,
+                            },
+                            {
+                              id: 'approved',
+                              label: `معتمد (${radioRequestsList.filter((r) => r.status === 'approved').length})`,
+                            },
+                            {
+                              id: 'rejected',
+                              label: `مرفوض (${radioRequestsList.filter((r) => r.status === 'rejected').length})`,
+                            },
+                          ] as const
+                        ).map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setRadioRequestsFilter(tab.id)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
+                              radioRequestsFilter === tab.id
+                                ? 'bg-[#1E40AF] text-white border-[#1E40AF]'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={loadRadioRequests}
+                        disabled={radioRequestsLoading}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{radioRequestsLoading ? 'جاري التحديث...' : 'تحديث الرسائل'}</span>
+                      </button>
+                    </div>
+
+                    {radioRequestsList.filter(
+                      (r) => radioRequestsFilter === 'all' || r.status === radioRequestsFilter
+                    ).length === 0 ? (
+                      <div className="p-6 rounded-xl border border-slate-200 bg-slate-50 text-center text-xs text-slate-500">
+                        لا توجد رسائل إهداء أو اقتراحات في هذه القائمة حالياً.
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
+                        {radioRequestsList
+                          .filter(
+                            (r) =>
+                              radioRequestsFilter === 'all' || r.status === radioRequestsFilter
+                          )
+                          .map((req) => {
+                            const statusBadge =
+                              req.status === 'approved'
+                                ? { label: 'معتمد ومنشور', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
+                                : req.status === 'rejected'
+                                  ? { label: 'مرفوض', cls: 'bg-rose-50 text-rose-700 border-rose-200' }
+                                  : { label: 'بانتظار المراجعة', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
+                            const typeLabel =
+                              req.request_type === 'dedication'
+                                ? 'إهداء وتحية'
+                                : 'اقتراح فقرة';
+                            const busyRow = radioRequestActionId === req.id;
+
+                            return (
+                              <div
+                                key={req.id}
+                                className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-xs sm:text-sm font-bold text-slate-900">
+                                      {req.sender_name}
+                                    </span>
+                                    {req.sender_role && (
+                                      <span className="text-[11px] text-slate-500">
+                                        ({req.sender_role})
+                                      </span>
+                                    )}
+                                    <span className="text-[11px] px-2 py-0.5 rounded bg-blue-50 text-[#1E40AF] border border-blue-200">
+                                      {typeLabel}
+                                    </span>
+                                    <span className={`text-[11px] px-2 py-0.5 rounded border ${statusBadge.cls}`}>
+                                      {statusBadge.label}
+                                    </span>
+                                  </div>
+                                  <span className="text-[11px] text-slate-400 font-mono" dir="ltr">
+                                    {req.created_at.slice(0, 16).replace('T', ' ')}
+                                  </span>
+                                </div>
+
+                                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed bg-white p-2.5 rounded-lg border border-slate-200/80">
+                                  {req.message}
+                                </p>
+
+                                <div className="flex flex-wrap items-center justify-end gap-2">
+                                  {req.status !== 'approved' && (
+                                    <button
+                                      type="button"
+                                      disabled={busyRow}
+                                      onClick={() => handleUpdateRadioRequestStatus(req.id, 'approved')}
+                                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                                    >
+                                      <Check className="w-3.5 h-3.5" />
+                                      <span>اعتماد ونشر</span>
+                                    </button>
+                                  )}
+                                  {req.status !== 'rejected' && (
+                                    <button
+                                      type="button"
+                                      disabled={busyRow}
+                                      onClick={() => handleUpdateRadioRequestStatus(req.id, 'rejected')}
+                                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-medium hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                      <span>رفض</span>
+                                    </button>
+                                  )}
+                                  <ConfirmDeleteDropdown
+                                    message="هل تريد حذف هذه الرسالة نهائياً؟"
+                                    onConfirm={() => handleDeleteRadioRequest(req.id)}
+                                    renderTrigger={({ onClick }) => (
+                                      <button
+                                        type="button"
+                                        disabled={busyRow}
+                                        onClick={onClick}
+                                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-rose-200 bg-white text-rose-700 text-xs font-medium hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <span>حذف</span>
+                                      </button>
+                                    )}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                {/* 2C. Automatic Student Achievement Badges */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                        <Award className="w-5 h-5 text-amber-600" />
+                        <span>التحكم في أوسمة وشارات الإنجاز التلقائية للتلاميذ</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-1">
+                        تُمنح هذه الأوسمة البصرية تلقائياً في صفحة التلميذ وبجانب اسمه وصورته حسب إنتاجه ومشاركته في الأندية والمسابقات.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setBadgeRulesList(DEFAULT_STUDENT_BADGES)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>استعادة الأوسمة السبعة الافتراضية</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBadgeRulesList((prev) => [
+                            ...prev,
+                            {
+                              id: `badge-${Date.now()}`,
+                              label: '',
+                              description: '',
+                              icon: 'award',
+                              accent_color: '#1E40AF',
+                              metric_key: 'total_works',
+                              threshold: 2,
+                              enabled: true,
+                            },
+                          ])
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1E40AF] text-white text-xs font-medium hover:bg-[#1E3A8A] cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>إضافة وسام مخصص</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <label className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/40 flex items-center gap-2.5 cursor-pointer text-xs sm:text-sm font-bold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={form.student_badges_enabled !== '0'}
+                      onChange={() =>
+                        setForm((f) => ({
+                          ...f,
+                          student_badges_enabled:
+                            f.student_badges_enabled === '0' ? '1' : '0',
+                        }))
+                      }
+                      className="w-4 h-4 accent-amber-600"
+                    />
+                    <span>تفعيل عرض أوسمة وشارات الإنجاز التلقائية بجانب أسماء وصور التلاميذ</span>
+                  </label>
+
+                  <div className="space-y-3">
+                    {badgeRulesList.map((badge, idx) => (
+                      <div
+                        key={badge.id}
+                        className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={badge.enabled !== false}
+                              onChange={() =>
+                                setBadgeRulesList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, enabled: !(x.enabled !== false) } : x
+                                  )
+                                )
+                              }
+                              className="w-4 h-4 accent-[#1E40AF]"
+                            />
+                            <span
+                              style={{ backgroundColor: badge.accent_color || '#1E40AF' }}
+                              className="w-3 h-3 rounded-full inline-block"
+                            />
+                            <span>الوسام #{idx + 1}: {badge.label || 'جديد'}</span>
+                          </label>
+                          <ConfirmDeleteDropdown
+                            message={`هل تريد حذف الوسام «${badge.label || idx + 1}»؟`}
+                            onConfirm={() =>
+                              setBadgeRulesList((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            renderTrigger={({ onClick }) => (
+                              <button
+                                type="button"
+                                onClick={onClick}
+                                className="p-1.5 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                              اسم الوسام / الشارة *
+                            </label>
+                            <input
+                              type="text"
+                              value={badge.label}
+                              onChange={(e) =>
+                                setBadgeRulesList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, label: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="مثال: صوت الإذاعة"
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                              المعيار / التفاعل المرتبط
+                            </label>
+                            <select
+                              value={badge.metric_key}
+                              onChange={(e) =>
+                                setBadgeRulesList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx
+                                      ? { ...x, metric_key: e.target.value as StudentBadgeMetricKey }
+                                      : x
+                                  )
+                                )
+                              }
+                              className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                            >
+                              {Object.entries(BADGE_METRIC_LABELS).map(([k, lbl]) => (
+                                <option key={k} value={k}>
+                                  {lbl}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                              الحد الأدنى للاستحقاق
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={500}
+                              value={badge.threshold}
+                              onChange={(e) =>
+                                setBadgeRulesList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx
+                                      ? { ...x, threshold: Math.max(1, Number(e.target.value) || 1) }
+                                      : x
+                                  )
+                                )
+                              }
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-center tabular-nums"
+                            />
+                          </div>
+                          <div className="flex items-end gap-2">
+                            <div className="flex-1">
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                الأيقونة
+                              </label>
+                              <select
+                                value={badge.icon || 'award'}
+                                onChange={(e) =>
+                                  setBadgeRulesList((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx ? { ...x, icon: e.target.value } : x
+                                    )
+                                  )
+                                }
+                                className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                              >
+                                <option value="mic">ميكروفون (صوت الإذاعة)</option>
+                                <option value="flask">مختبر (رائد التجارب)</option>
+                                <option value="users">نادي (عضو نشط)</option>
+                                <option value="star">نجمة (نجم المسابقة)</option>
+                                <option value="trophy">كأس (بطل التحدي)</option>
+                                <option value="award">وسام (شارة التفوق)</option>
+                                <option value="sparkles">بريق (شارة التميز)</option>
+                              </select>
+                            </div>
+                            <input
+                              type="color"
+                              value={
+                                /^#[0-9a-fA-F]{6}$/.test(badge.accent_color || '')
+                                  ? badge.accent_color
+                                  : '#1E40AF'
+                              }
+                              onChange={(e) =>
+                                setBadgeRulesList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, accent_color: e.target.value } : x
+                                  )
+                                )
+                              }
+                              title="لون الوسام"
+                              className="w-9 h-9 rounded-lg border border-slate-300 cursor-pointer shrink-0"
+                            />
+                          </div>
+                        </div>
+
+                        <input
+                          type="text"
+                          value={badge.description}
+                          onChange={(e) =>
+                            setBadgeRulesList((prev) =>
+                              prev.map((x, i) =>
+                                i === idx ? { ...x, description: e.target.value } : x
+                              )
+                            )
+                          }
+                          placeholder="وصف موجز لطريقة نيل هذا الوسام..."
+                          className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                {/* 2D. WhatsApp Rich Link Previews (OpenGraph) */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                      <Share2 className="w-5 h-5 text-emerald-600" />
+                      <span>معاينة وترويج روابط الواتساب والشبكات (Rich Link Previews)</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      توليد بطاقة معاينة تلقائية غنية (OpenGraph + زر مشاركة واتساب) تحتوي على صورة الموضوع وعنوانه واسم التلميذ عند مشاركة روابط مثل /audio/128/nature في مجموعات الآباء والأساتذة.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <label className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/40 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.whatsapp_preview_enabled !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            whatsapp_preview_enabled:
+                              f.whatsapp_preview_enabled === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                      <span>تفعيل بطاقات معاينة الواتساب وزر المشاركة</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.whatsapp_preview_include_student !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            whatsapp_preview_include_student:
+                              f.whatsapp_preview_include_student === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>إظهار اسم التلميذ داخل عنوان المعاينة</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.whatsapp_preview_include_category !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            whatsapp_preview_include_category:
+                              f.whatsapp_preview_include_category === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>إظهار اسم الركن أو التصنيف في المعاينة</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        بادئة وصف رابط المشاركة على واتساب
+                      </label>
+                      <input
+                        type="text"
+                        value={form.whatsapp_preview_description_prefix || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            whatsapp_preview_description_prefix: e.target.value,
+                          }))
+                        }
+                        placeholder="شاهد إبداعاً طلابياً جديداً على منصة المؤسسة:"
+                        className="w-full px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        الصورة الاحتياطية عند غياب غلاف الموضوع (رابط مباشر أو Google Drive)
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={form.whatsapp_preview_fallback_image || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            whatsapp_preview_fallback_image: e.target.value,
+                          }))
+                        }
+                        placeholder="/src/assets/images/hero_school_cover_1795563098821.jpg"
+                        className="w-full px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Interactive WhatsApp Preview Card Simulator */}
+                  <div className="p-4 rounded-xl border border-emerald-200 bg-[#efeae2] space-y-2">
+                    <div className="text-[11px] font-bold text-emerald-900">
+                      معاينة تقريبية لشكل الرابط عند مشاركته في مجموعة واتساب:
+                    </div>
+                    <div className="max-w-md rounded-xl bg-white border border-slate-200 overflow-hidden shadow-xs">
+                      <div className="flex items-stretch gap-3 p-2.5 bg-slate-50 border-b border-slate-100">
+                        <div className="w-16 h-16 rounded-lg overflow-hidden bg-slate-200 shrink-0">
+                          {isSafeUrl(
+                            normalizeImageUrl(
+                              form.whatsapp_preview_fallback_image || form.hero_cover_url
+                            )
+                          ) && (
+                            <img
+                              src={normalizeImageUrl(
+                                form.whatsapp_preview_fallback_image || form.hero_cover_url
+                              )}
+                              alt="معاينة واتساب"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="text-xs font-bold text-slate-900 line-clamp-1">
+                            أصوات الطبيعة في فصل الربيع
+                            {form.whatsapp_preview_include_student !== '0'
+                              ? ' — التلميذة سلمى العلوي'
+                              : ''}
+                          </div>
+                          <div className="text-[11px] text-slate-600 line-clamp-2">
+                            {form.whatsapp_preview_description_prefix ||
+                              'شاهد إبداعاً طلابياً جديداً على منصة المؤسسة:'}{' '}
+                            {form.whatsapp_preview_include_category !== '0'
+                              ? 'الإذاعة المدرسية • '
+                              : ''}
+                            {form.platform_title}
+                          </div>
+                          <div dir="ltr" className="text-[10px] text-emerald-700 truncate text-right font-mono">
+                            /audio/128/nature
+                          </div>
+                        </div>
+                      </div>
+                      <div className="px-3 py-1.5 text-[11px] text-[#075e54] font-medium truncate" dir="ltr">
+                        {typeof window !== 'undefined' ? window.location.origin : 'https://school.pages.dev'}
+                        /audio/128/nature
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 2E. Scheduled Publishing, Audit Log & Administrative Term Reports */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                      <FileSpreadsheet className="w-5 h-5 text-emerald-700" />
+                      <span>جدولة النشر، سجل العمليات، وإعدادات التقرير الفصلي</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      تخصيص صلاحيات وسجل الرقابة وتنسيق التقرير الإداري الفصلي (Excel / PDF) الموجه لمجالس المؤسسة.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.scheduled_publishing_enabled !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            scheduled_publishing_enabled:
+                              f.scheduled_publishing_enabled === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>تفعيل جدولة النشر التلقائي المستقبلي</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.audit_log_enabled !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            audit_log_enabled: f.audit_log_enabled === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>تسجيل حركات الإضافة والتعديل في سجل العمليات</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.dashboard_show_audit_log !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            dashboard_show_audit_log:
+                              f.dashboard_show_audit_log === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#1E40AF]"
+                      />
+                      <span>عرض سجل العمليات في الرئيسية الإدارية</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        عدد السجلات المعروضة في لوحة التحكم
+                      </label>
+                      <select
+                        value={form.audit_log_limit || '25'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, audit_log_limit: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="10">آخر 10 عمليات</option>
+                        <option value="25">آخر 25 عملية</option>
+                        <option value="50">آخر 50 عملية</option>
+                        <option value="100">آخر 100 عملية</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        عنوان/دورة التقرير الفصلي
+                      </label>
+                      <input
+                        type="text"
+                        value={form.report_term_label}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, report_term_label: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        توقيع إدارة المؤسسة في التقرير
+                      </label>
+                      <input
+                        type="text"
+                        value={form.report_director_name}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, report_director_name: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.report_include_stats !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            report_include_stats: f.report_include_stats === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-emerald-700"
+                      />
+                      <span>تضمين جداول المستويات والأندية بالتقرير</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.report_include_students !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            report_include_students:
+                              f.report_include_students === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-emerald-700"
+                      />
+                      <span>تضمين قائمة أنشط التلاميذ المبدعين</span>
+                    </label>
+                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={form.report_include_works !== '0'}
+                        onChange={() =>
+                          setForm((f) => ({
+                            ...f,
+                            report_include_works: f.report_include_works === '0' ? '1' : '0',
+                          }))
+                        }
+                        className="w-4 h-4 accent-emerald-700"
+                      />
+                      <span>تضمين جرد الإنتاجات والتشجيعات</span>
+                    </label>
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {/* TAB 4: Independent School Clubs (/clubs) */}
+            {activeTab === 'clubs' && (
+              <div className="space-y-6">
                 {/* 3. Independent School Clubs (/clubs) */}
                 <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -6944,6 +7617,8 @@ export function AdminSettingsPage() {
                                 slug: id,
                                 tagline: '',
                                 goals: '',
+                                founded_at: '',
+                                components: '',
                                 supervisor: '',
                                 members: [],
                                 category_ids: [],
@@ -7042,7 +7717,8 @@ export function AdminSettingsPage() {
                               <option value="mic">أيقونة الإعلام / الميكروفون</option>
                               <option value="cpu">أيقونة الروبوتيك / العلوم</option>
                               <option value="leaf">أيقونة البيئة والطبيعة</option>
-                              <option value="palette">أيقونة الفنون والقراءة</option>
+                              <option value="palette">أيقونة الفنون والأدب</option>
+                              <option value="book">أيقونة القراءة والكتاب</option>
                               <option value="sparkles">أيقونة التميز</option>
                               <option value="users">أيقونة الأعضاء</option>
                             </select>
@@ -7077,7 +7753,7 @@ export function AdminSettingsPage() {
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <input
                               type="text"
                               value={club.tagline}
@@ -7089,6 +7765,19 @@ export function AdminSettingsPage() {
                                 )
                               }
                               placeholder="شعار أو تعريف مختصر للنادي"
+                              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                            />
+                            <input
+                              type="text"
+                              value={club.founded_at || ''}
+                              onChange={(e) =>
+                                setClubsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, founded_at: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="تاريخ التأسيس (مثال: أكتوبر 2024)"
                               className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
                             />
                             <input
@@ -7107,39 +7796,185 @@ export function AdminSettingsPage() {
                             />
                           </div>
 
-                          <textarea
-                            rows={2}
-                            value={club.goals}
-                            onChange={(e) =>
-                              setClubsList((prev) =>
-                                prev.map((x, i) =>
-                                  i === idx ? { ...x, goals: e.target.value } : x
-                                )
-                              )
-                            }
-                            placeholder="أهداف النادي ومجالات اشتغاله التربوية..."
-                            className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
-                          />
-
-                          <div>
-                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                              أعضاء النادي (افصل بين كل اسم وآخر بفاصلة «،» أو «,»)
-                            </label>
-                            <input
-                              type="text"
-                              value={Array.isArray(club.members) ? club.members.join('، ') : ''}
-                              onChange={(e) => {
-                                const list = e.target.value
-                                  .split(/[,،\n]/g)
-                                  .map((m) => m.trim())
-                                  .filter(Boolean);
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <textarea
+                              rows={2}
+                              value={club.goals}
+                              onChange={(e) =>
                                 setClubsList((prev) =>
-                                  prev.map((x, i) => (i === idx ? { ...x, members: list } : x))
-                                );
-                              }}
-                              placeholder="مثال: مريم الإدريسي، طارق العلمي، يوسف بنعلي"
-                              className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, goals: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="أهداف النادي ومجالات اشتغاله التربوية..."
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
                             />
+                            <textarea
+                              rows={2}
+                              value={club.components || ''}
+                              onChange={(e) =>
+                                setClubsList((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, components: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="مكونات النادي ولجانه (مثال: لجنة التحرير، لجنة الإلقاء، لجنة التوثيق...)"
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                            />
+                          </div>
+
+                          {/* Structured Club Members Editor with Photo Support */}
+                          <div className="p-3 rounded-xl border border-slate-200 bg-white space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-slate-700">
+                                قائمة التلاميذ الأعضاء في النادي وصورهم ({Array.isArray(club.members) ? club.members.length : 0})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setClubsList((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx
+                                        ? {
+                                            ...x,
+                                            members: [
+                                              ...(Array.isArray(x.members) ? x.members : []),
+                                              { name: '', avatar_url: '' },
+                                            ],
+                                          }
+                                        : x
+                                    )
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-[#1E40AF] border border-blue-200 text-[11px] font-semibold hover:bg-blue-100 cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>إضافة عضو للنادي</span>
+                              </button>
+                            </div>
+
+                            {(!Array.isArray(club.members) || club.members.length === 0) ? (
+                              <p className="text-[11px] text-slate-400">
+                                لم تتم إضافة أعضاء بعد. اضغط «إضافة عضو للنادي» لإدراج الاسم والصورة.
+                              </p>
+                            ) : (
+                              <div className="space-y-2">
+                                {club.members.map((memberItem, mIdx) => {
+                                  const memberObj: SchoolClubMemberItem =
+                                    typeof memberItem === 'string'
+                                      ? { name: memberItem, avatar_url: '' }
+                                      : memberItem;
+                                  const thumbUrl = normalizeImageUrl(memberObj.avatar_url || '');
+                                  const hasThumb = Boolean(thumbUrl && isSafeUrl(thumbUrl));
+                                  return (
+                                    <div
+                                      key={`club-${club.id}-m-${mIdx}`}
+                                      className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                                    >
+                                      <div className="sm:col-span-5 flex items-center gap-2">
+                                        {hasThumb ? (
+                                          <img
+                                            src={thumbUrl}
+                                            alt={memberObj.name || 'عضو'}
+                                            referrerPolicy="no-referrer"
+                                            className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0"
+                                          />
+                                        ) : (
+                                          <div
+                                            style={{ backgroundColor: club.accent_color || '#1E40AF' }}
+                                            className="w-8 h-8 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0"
+                                          >
+                                            {(memberObj.name || 'ت').trim().slice(0, 1)}
+                                          </div>
+                                        )}
+                                        <input
+                                          type="text"
+                                          value={memberObj.name}
+                                          onChange={(e) => {
+                                            const val = e.target.value;
+                                            setClubsList((prev) =>
+                                              prev.map((x, i) =>
+                                                i === idx
+                                                  ? {
+                                                      ...x,
+                                                      members: x.members.map((m, mi) =>
+                                                        mi === mIdx
+                                                          ? {
+                                                              ...(typeof m === 'string'
+                                                                ? { name: m, avatar_url: '' }
+                                                                : m),
+                                                              name: val,
+                                                            }
+                                                          : m
+                                                      ),
+                                                    }
+                                                  : x
+                                              )
+                                            );
+                                          }}
+                                          placeholder="اسم التلميذ العضو *"
+                                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                        />
+                                      </div>
+                                      <div className="sm:col-span-6">
+                                        <input
+                                          type="text"
+                                          dir="ltr"
+                                          value={memberObj.avatar_url || ''}
+                                          onChange={(e) => {
+                                            const val = e.target.value;
+                                            setClubsList((prev) =>
+                                              prev.map((x, i) =>
+                                                i === idx
+                                                  ? {
+                                                      ...x,
+                                                      members: x.members.map((m, mi) =>
+                                                        mi === mIdx
+                                                          ? {
+                                                              ...(typeof m === 'string'
+                                                                ? { name: m, avatar_url: '' }
+                                                                : m),
+                                                              avatar_url: val,
+                                                            }
+                                                          : m
+                                                      ),
+                                                    }
+                                                  : x
+                                              )
+                                            );
+                                          }}
+                                          placeholder="رابط صورة العضو (Google Drive أو مباشر — اختياري)"
+                                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                                        />
+                                      </div>
+                                      <div className="sm:col-span-1 flex justify-end">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setClubsList((prev) =>
+                                              prev.map((x, i) =>
+                                                i === idx
+                                                  ? {
+                                                      ...x,
+                                                      members: x.members.filter((_, mi) => mi !== mIdx),
+                                                    }
+                                                  : x
+                                              )
+                                            )
+                                          }
+                                          title="إزالة العضو"
+                                          className="p-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
 
                           {categories.length > 0 && (
@@ -7192,7 +8027,12 @@ export function AdminSettingsPage() {
                     </div>
                   </div>
                 </section>
+              </div>
+            )}
 
+            {/* TAB 5: Competitions, Official Results Minutes & Excellence Certificates */}
+            {activeTab === 'competitions' && (
+              <div className="space-y-6">
                 {/* 4. Interactive Competitions & Voting */}
                 <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -7792,155 +8632,371 @@ export function AdminSettingsPage() {
                   </div>
                 </section>
 
-                {/* 5. Scheduled Publishing, Audit Log & Administrative Term Reports */}
+                {/* 4B. Competition Official Results Minutes Settings */}
                 <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
                   <div>
                     <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
-                      <FileSpreadsheet className="w-5 h-5 text-emerald-700" />
-                      <span>جدولة النشر، سجل العمليات، وإعدادات التقرير الفصلي</span>
+                      <FileText className="w-5 h-5 text-[#1E40AF]" />
+                      <span>إعدادات محضر نتائج المسابقات الجاهز للطباعة</span>
                     </h2>
                     <p className="text-xs text-slate-500 mt-1">
-                      تخصيص صلاحيات وسجل الرقابة وتنسيق التقرير الإداري الفصلي (Excel / PDF) الموجه لمجالس المؤسسة.
+                      تُستخدم هذه البيانات في ورقة النتائج الرسمية القابلة للطباعة من صفحة المسابقات لتوثيق الأنشطة المدرسية.
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        ترويسة الأكاديمية والمديرية في المحضر
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={form.scheduled_publishing_enabled !== '0'}
-                        onChange={() =>
+                        type="text"
+                        value={form.comp_minutes_directorate || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, comp_minutes_directorate: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        صفة الموقّع أسفل المحضر
+                      </label>
+                      <input
+                        type="text"
+                        value={form.comp_minutes_signature_label || ''}
+                        onChange={(e) =>
                           setForm((f) => ({
                             ...f,
-                            scheduled_publishing_enabled:
-                              f.scheduled_publishing_enabled === '0' ? '1' : '0',
+                            comp_minutes_signature_label: e.target.value,
                           }))
                         }
-                        className="w-4 h-4 accent-[#1E40AF]"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
                       />
-                      <span>تفعيل جدولة النشر التلقائي المستقبلي</span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      نص المصادقة والاعتماد من لجنة الأنشطة في المحضر
                     </label>
-                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                    <textarea
+                      rows={2}
+                      value={form.comp_minutes_committee_note || ''}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, comp_minutes_committee_note: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                    />
+                  </div>
+                </section>
+
+                {/* 4C. Customizable Excellence Certificate Settings & Live Preview */}
+                <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                        <Award className="w-5 h-5 text-amber-600" />
+                        <span>إعدادات وتخصيص شهادة التفوق في المسابقات (الدائمة والمؤقتة)</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-1">
+                        عدّل الشعار، العنوان، النص، الختم، والتوقيع ثم احفظ إعدادات الشواهد لتصبح معتمدة تلقائياً عند طباعة شهادة أي مسابقة.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() =>
+                        persistSettings(
+                          undefined,
+                          'تم حفظ إعدادات الشواهد ومحاضر النتائج واعتمادها في كافة الشواهد بنجاح.'
+                        )
+                      }
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-700 text-white text-xs sm:text-sm font-bold shadow-xs hover:bg-amber-800 disabled:opacity-60 cursor-pointer shrink-0"
+                    >
+                      <Save className="w-4 h-4" />
+                      <span>{saving ? 'جاري الحفظ...' : 'حفظ إعدادات الشواهد'}</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        قالب وتصميم الشهادة
+                      </label>
+                      <select
+                        value={form.cert_theme || 'royal-gold'}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, cert_theme: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      >
+                        <option value="royal-gold">ذهبي ملكي للتفوق</option>
+                        <option value="academic-blue">أزرق أكاديمي رسمي</option>
+                        <option value="emerald-honor">أخضر زمردي تكريمي</option>
+                        <option value="classic-border">إطار كلاسيكي وقور</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        اللون الأساسي لإطار وعناوين الشهادة
+                      </label>
+                      <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-300 bg-white">
+                        <input
+                          type="color"
+                          value={
+                            /^#[0-9a-fA-F]{6}$/.test(form.cert_accent_color || '')
+                              ? form.cert_accent_color
+                              : '#B45309'
+                          }
+                          onChange={(e) =>
+                            setForm((f) => ({ ...f, cert_accent_color: e.target.value }))
+                          }
+                          className="w-7 h-7 rounded border border-slate-200 cursor-pointer"
+                        />
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={form.cert_accent_color || '#B45309'}
+                          onChange={(e) =>
+                            setForm((f) => ({ ...f, cert_accent_color: e.target.value }))
+                          }
+                          className="flex-1 text-xs font-mono text-left border-0 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        اسم المؤسسة في الشهادة
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={form.audit_log_enabled !== '0'}
-                        onChange={() =>
-                          setForm((f) => ({
-                            ...f,
-                            audit_log_enabled: f.audit_log_enabled === '0' ? '1' : '0',
-                          }))
+                        type="text"
+                        value={form.cert_school_name || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, cert_school_name: e.target.value }))
                         }
-                        className="w-4 h-4 accent-[#1E40AF]"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
                       />
-                      <span>تسجيل حركات الإضافة والتعديل في سجل العمليات</span>
-                    </label>
-                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        الوزارة / الجهة الوصية
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={form.dashboard_show_audit_log !== '0'}
-                        onChange={() =>
-                          setForm((f) => ({
-                            ...f,
-                            dashboard_show_audit_log:
-                              f.dashboard_show_audit_log === '0' ? '1' : '0',
-                          }))
+                        type="text"
+                        value={form.cert_directorate || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, cert_directorate: e.target.value }))
                         }
-                        className="w-4 h-4 accent-[#1E40AF]"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
                       />
-                      <span>عرض سجل العمليات في الرئيسية الإدارية</span>
-                    </label>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        عنوان الشهادة الرئيسي
+                      </label>
+                      <input
+                        type="text"
+                        value={form.cert_title || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, cert_title: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        العنوان الفرعي للشهادة
+                      </label>
+                      <input
+                        type="text"
+                        value={form.cert_subtitle || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, cert_subtitle: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-medium text-slate-600">
+                        نص مضمون الشهادة (يدعم المتغيرات التلقائية):
+                      </label>
+                      <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                        {[
+                          { token: '{student}', label: 'اسم التلميذ' },
+                          { token: '{work}', label: 'عنوان العمل' },
+                          { token: '{competition}', label: 'اسم المسابقة' },
+                          { token: '{school}', label: 'اسم المؤسسة' },
+                          { token: '{rank}', label: 'المرتبة' },
+                          { token: '{year}', label: 'الموسم' },
+                        ].map((ph) => (
+                          <button
+                            key={ph.token}
+                            type="button"
+                            onClick={() =>
+                              setForm((f) => ({
+                                ...f,
+                                cert_body_template: `${f.cert_body_template || ''} ${ph.token}`.trim(),
+                              }))
+                            }
+                            className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 text-slate-700 hover:bg-blue-50 hover:text-[#1E40AF] cursor-pointer"
+                          >
+                            + {ph.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={form.cert_body_template || ''}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, cert_body_template: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm leading-relaxed"
+                    />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
                       <label className="block text-xs font-medium text-slate-600 mb-1">
-                        عدد السجلات المعروضة في لوحة التحكم
-                      </label>
-                      <select
-                        value={form.audit_log_limit || '25'}
-                        onChange={(e) =>
-                          setForm((f) => ({ ...f, audit_log_limit: e.target.value }))
-                        }
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
-                      >
-                        <option value="10">آخر 10 عمليات</option>
-                        <option value="25">آخر 25 عملية</option>
-                        <option value="50">آخر 50 عملية</option>
-                        <option value="100">آخر 100 عملية</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">
-                        عنوان/دورة التقرير الفصلي
+                        رابط شعار الشهادة (Logo — مباشر أو Drive)
                       </label>
                       <input
                         type="text"
-                        value={form.report_term_label}
+                        dir="ltr"
+                        value={form.cert_logo_url || ''}
                         onChange={(e) =>
-                          setForm((f) => ({ ...f, report_term_label: e.target.value }))
+                          setForm((f) => ({ ...f, cert_logo_url: e.target.value }))
                         }
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                        placeholder="/assets/aistudio/LOGO_e619da1e.png"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left"
                       />
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-600 mb-1">
-                        توقيع إدارة المؤسسة في التقرير
+                        رابط صورة الخاتم الرسمي (اختياري)
                       </label>
                       <input
                         type="text"
-                        value={form.report_director_name}
+                        dir="ltr"
+                        value={form.cert_stamp_url || ''}
                         onChange={(e) =>
-                          setForm((f) => ({ ...f, report_director_name: e.target.value }))
+                          setForm((f) => ({ ...f, cert_stamp_url: e.target.value }))
                         }
+                        placeholder="https://... أو رابط Google Drive للختم"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        نص الخاتم الرقمي (عند عدم وضع صورة)
+                      </label>
+                      <input
+                        type="text"
+                        value={form.cert_stamp_text || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, cert_stamp_text: e.target.value }))
+                        }
+                        placeholder="ختم المؤسسة التربوية"
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
                       />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        رابط صورة التوقيع (اختياري)
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={form.report_include_stats !== '0'}
-                        onChange={() =>
-                          setForm((f) => ({
-                            ...f,
-                            report_include_stats: f.report_include_stats === '0' ? '1' : '0',
-                          }))
+                        type="text"
+                        dir="ltr"
+                        value={form.cert_signature_url || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, cert_signature_url: e.target.value }))
                         }
-                        className="w-4 h-4 accent-emerald-700"
+                        placeholder="https://... أو رابط Drive للتوقيع"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-left"
                       />
-                      <span>تضمين جداول المستويات والأندية بالتقرير</span>
-                    </label>
-                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        صفة الموقّع على الشهادة
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={form.report_include_students !== '0'}
-                        onChange={() =>
-                          setForm((f) => ({
-                            ...f,
-                            report_include_students:
-                              f.report_include_students === '0' ? '1' : '0',
-                          }))
+                        type="text"
+                        value={form.cert_signature_label || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, cert_signature_label: e.target.value }))
                         }
-                        className="w-4 h-4 accent-emerald-700"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
                       />
-                      <span>تضمين قائمة أنشط التلاميذ المبدعين</span>
-                    </label>
-                    <label className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        اسم المدير / المنسق الموقّع
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={form.report_include_works !== '0'}
-                        onChange={() =>
-                          setForm((f) => ({
-                            ...f,
-                            report_include_works: f.report_include_works === '0' ? '1' : '0',
-                          }))
+                        type="text"
+                        value={form.cert_director_name || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, cert_director_name: e.target.value }))
                         }
-                        className="w-4 h-4 accent-emerald-700"
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
                       />
-                      <span>تضمين جرد الإنتاجات والتشجيعات</span>
-                    </label>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        ملاحظة أسفل الشهادة
+                      </label>
+                      <input
+                        type="text"
+                        value={form.cert_footer_note || ''}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, cert_footer_note: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Live Certificate Preview */}
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-100/70 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                        <Printer className="w-4 h-4 text-amber-700" />
+                        <span>معاينة حية فورية لشهادة التفوق قبل الحفظ والاعتماد:</span>
+                      </span>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() =>
+                          persistSettings(
+                            undefined,
+                            'تم حفظ إعدادات الشواهد ومحاضر النتائج واعتمادها في كافة الشواهد بنجاح.'
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-bold hover:bg-amber-800 disabled:opacity-60 cursor-pointer"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>حفظ إعدادات الشواهد</span>
+                      </button>
+                    </div>
+                    <CertificateDocumentView
+                      config={form}
+                      studentName="سلمى الإدريسي"
+                      workTitle="إذاعة براعم الجنوب: حكاية الماء"
+                      competitionTitle="مسابقة أفضل مشروع وإبداع طلابي"
+                      rankLabel="المرتبة الأولى — المركز الأول"
+                      votesCount={42}
+                      compactPreview
+                    />
                   </div>
                 </section>
               </div>
@@ -8390,6 +9446,98 @@ export function AdminSettingsPage() {
                   )}
                 </div>
               </div>
+            )}
+
+            {/* Relocated Backup & Restore Card inside Security & Users Tab */}
+            {(canManageSettings || canManageUsers || auth.isPrimary) && (
+              <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <Download className="w-5 h-5 text-[#1E40AF]" />
+                    <span>النسخ الاحتياطي والاستعادة الكاملة (JSON Backup &amp; Restore)</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                    تصدير جميع بيانات المنصة (الإعدادات، التصنيفات، الإنتاجات، التعليقات، وطلبات الإذاعة) في ملف JSON واحد لحفظه أو استرجاعه عند الانتقال لموسم دراسي جديد.
+                  </p>
+                </div>
+
+                {backupFeedback && (
+                  <div
+                    className={`p-3.5 rounded-xl border text-xs sm:text-sm flex items-center gap-2 ${
+                      backupFeedback.type === 'error'
+                        ? 'bg-rose-50 border-rose-200 text-rose-800'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    }`}
+                  >
+                    {backupFeedback.type === 'error' ? (
+                      <XCircle className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{backupFeedback.text}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-col justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="text-sm font-bold text-slate-900">
+                        تصدير نسخة احتياطية شاملة
+                      </div>
+                      <p className="text-xs text-slate-500 leading-relaxed">
+                        يحفظ نسخة آمنة من كافة محتويات المنصة وإعداداتها (دون كلمات المرور) في جهازك.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={backupBusy}
+                      onClick={handleExportBackup}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E40AF] text-white text-xs sm:text-sm font-medium hover:bg-[#1E3A8A] disabled:opacity-60 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>{backupBusy ? 'جاري التجهيز...' : 'تنزيل ملف النسخة الاحتياطية (JSON)'}</span>
+                    </button>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/40 flex flex-col justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="text-sm font-bold text-slate-900">
+                        استرجاع نسخة احتياطية محفوظة
+                      </div>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        اختر ملف JSON سبق تصديره لاسترجاع الإعدادات والتصنيفات والإنتاجات.
+                      </p>
+                    </div>
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <input
+                        type="file"
+                        accept="application/json,.json"
+                        onChange={(e) => setBackupImportFile(e.target.files?.[0] || null)}
+                        className="flex-1 text-xs text-slate-700 file:ml-2 file:px-3 file:py-1.5 file:rounded-lg file:border file:border-slate-300 file:bg-white file:text-xs file:font-medium cursor-pointer"
+                      />
+                      <ConfirmActionDropdown
+                        variant="warning"
+                        title="تأكيد استرجاع النسخة الاحتياطية"
+                        message="سيتم استبدال الإعدادات والتصنيفات والإنتاجات الحالية بمحتويات الملف المختار. هل تريد المتابعة؟"
+                        confirmLabel="نعم، استرجاع الآن"
+                        busy={backupBusy}
+                        onConfirm={handleRestoreBackup}
+                        renderTrigger={({ onClick }) => (
+                          <button
+                            type="button"
+                            disabled={!backupImportFile || backupBusy}
+                            onClick={onClick}
+                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 cursor-pointer shrink-0"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>استرجاع</span>
+                          </button>
+                        )}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </section>
             )}
           </div>
         )}

@@ -1,5 +1,6 @@
 import type {
   AnnouncementSpeed,
+  CertThemeId,
   ClubsPlacement,
   ClubsStyle,
   CommentsPlacement,
@@ -22,6 +23,7 @@ import type {
   HonorRollStyle,
   PlatformEventItem,
   PlatformSettings,
+  RadioFontScale,
   RadioRequestsPlacement,
   RadioRequestsStyle,
   RadioScheduleItem,
@@ -29,11 +31,16 @@ import type {
   RadioScheduleStyle,
   RadioThemeId,
   SchoolClubItem,
+  SchoolClubMemberItem,
   SeriesNavPosition,
   SeriesPlacement,
   SeriesStyle,
   SocialIconKey,
   SocialLinkItem,
+  StudentBadgeMetricKey,
+  StudentBadgeRule,
+  StudentBadgeStats,
+  StudentComputedBadge,
   UiSoundPreset,
   WorkItem,
   WorkSeriesItem,
@@ -281,6 +288,53 @@ export const VALID_COMPETITION_CARD_STYLES: CompetitionCardStyle[] = [
   'royal-gold',
   'glass-modern',
 ];
+export const VALID_RADIO_FONT_SCALES: RadioFontScale[] = ['compact', 'normal', 'large', 'xlarge'];
+export const VALID_CERT_THEMES: CertThemeId[] = [
+  'royal-gold',
+  'academic-blue',
+  'emerald-honor',
+  'classic-border',
+];
+export const CERT_THEME_OPTIONS: Array<{
+  id: CertThemeId;
+  label: string;
+  description: string;
+  swatch: [string, string, string];
+}> = [
+  {
+    id: 'royal-gold',
+    label: 'الشهادة الذهبية الملكية (الافتراضي)',
+    description: 'إطار مزخرف بدرجات الذهبي والكحلي مناسب لحفلات التكريم',
+    swatch: ['#FFFDF7', '#B45309', '#1E3A8A'],
+  },
+  {
+    id: 'academic-blue',
+    label: 'الأكاديمي الأزرق الرسمي',
+    description: 'طابع تربوي رصين بدرجات الأزرق الملكي والفضي',
+    swatch: ['#F8FAFC', '#1E40AF', '#0F172A'],
+  },
+  {
+    id: 'emerald-honor',
+    label: 'الوسام الزمردي التربوي',
+    description: 'تصميم أنيق بدرجات الأخضر التربوي والذهبي الدافئ',
+    swatch: ['#F0FDF4', '#047857', '#B45309'],
+  },
+  {
+    id: 'classic-border',
+    label: 'الكلاسيكي الأبيض الفاخر',
+    description: 'ترويسة واضحة وإطار كلاسيكي محايد ومناسب للطباعة السريعة',
+    swatch: ['#FFFFFF', '#334155', '#991B1B'],
+  },
+];
+export const VALID_BADGE_METRIC_KEYS: StudentBadgeMetricKey[] = [
+  'audio_works',
+  'project_works',
+  'club_active',
+  'comp_podium_or_votes',
+  'comp_winner',
+  'total_works',
+  'featured_or_views',
+];
 
 export const EVENTS_CARD_THEME_OPTIONS: Array<{
   id: EventsCardThemeId;
@@ -381,29 +435,41 @@ export const DEFAULT_SERIES_ITEMS: WorkSeriesItem[] = [
 
 export const DEFAULT_SCHOOL_CLUBS: SchoolClubItem[] = [
   {
-    id: 'club-media',
-    name: 'النادي الإعلامي والصحافة الرقمية',
-    slug: 'media-club',
-    tagline: 'صوت التلميذ وعدسة المدرسة وإذاعة براعم الجنوب',
+    id: 'club-reading',
+    name: 'نادي القراءة',
+    slug: 'reading-club',
+    tagline: 'رحلة بين الكتب وبناء جيل قارئ مبدع',
     goals:
-      'تنمية مهارات التقديم الإذاعي، التحرير الصحفي الرقمي، التصوير التربوي، وتغطية أنشطة المؤسسة باحترافية.',
-    supervisor: 'الأستاذ بدر الريمش',
-    members: ['مريم الإدريسي', 'طارق العلمي', 'لجنة الصحافة المدرسية'],
+      'تنمية حب المطالعة الحرة لدى التلاميذ، تلخيص القصص والكتب، تنظيم مسابقات تحدي القراءة والخطابة، وإعداد حلقات البودكاست الأدبي.',
+    founded_at: '2024-10-01',
+    components: 'لجنة المكتبة • فريق القراءة المعبرة • ورشة التلخيص والإلقاء',
+    supervisor: 'الأستاذة منسقة نادي القراءة',
+    members: [
+      { name: 'كنزة الحمزاوي', avatar_url: '' },
+      { name: 'مريم الإدريسي', avatar_url: '' },
+      { name: 'سارة الفاسي', avatar_url: '' },
+    ],
     category_ids: [],
-    accent_color: '#1E40AF',
-    emblem: 'mic',
-    cover_url: '/src/assets/images/thumb_school_radio_1795563100335.jpg',
+    accent_color: '#B45309',
+    emblem: 'book',
+    cover_url: '/src/assets/images/thumb_school_magazine_1795563101388.jpg',
     enabled: true,
   },
   {
     id: 'club-robotics',
-    name: 'نادي الروبوتيك والعلوم والتكنولوجيا',
-    slug: 'robotics-science',
-    tagline: 'مختبر البرمجة والتجارب الهندسية المبتكرة',
+    name: 'نادي الروبوتيك',
+    slug: 'robotics-club',
+    tagline: 'مختبر البرمجة والذكاء الهندسي للمبتكرين الصغار',
     goals:
-      'تحفيز الفضول العلمي لدى التلاميذ عبر برمجة الروبوتات، مشاريع الإلكترونيات التعليمية، والبحث التطبيقي.',
-    supervisor: 'الأستاذ مشرف المختبر العلمي',
-    members: ['يوسف بنعلي', 'آدم التازي', 'سلمى المنصوري'],
+      'تمكين التلاميذ من أساسيات تركيب وبرمجة الروبوتات، التعامل مع الحساسات والمتحكمات الدقيقة، والمشاركة في المسابقات التكنولوجية.',
+    founded_at: '2024-10-15',
+    components: 'ورشة الميكانيك • فريق البرمجة • مختبر الحساسات والنماذج',
+    supervisor: 'الأستاذ مشرف نادي الروبوتيك',
+    members: [
+      { name: 'يوسف بنعلي', avatar_url: '' },
+      { name: 'آدم التازي', avatar_url: '' },
+      { name: 'نادي الروبوتيك والابتكار', avatar_url: '' },
+    ],
     category_ids: [],
     accent_color: '#0F766E',
     emblem: 'cpu',
@@ -411,14 +477,41 @@ export const DEFAULT_SCHOOL_CLUBS: SchoolClubItem[] = [
     enabled: true,
   },
   {
-    id: 'club-environment',
-    name: 'نادي البيئة والتنمية المستدامة',
-    slug: 'environment-club',
-    tagline: 'نحو مدرسة خضراء وطاقة نظيفة',
+    id: 'club-media',
+    name: 'نادي الإعلام المدرسي',
+    slug: 'media-club',
+    tagline: 'صوت التلميذ وعدسة المدرسة وإذاعة براعم الجنوب',
     goals:
-      'غرس ثقافة الحفاظ على الماء والطاقة المتجددة والعناية بفضاءات المؤسسة وحديقة المدرسة.',
-    supervisor: 'الأستاذة منسقة النادي البيئي',
-    members: ['سلمى المنصوري', 'أمين الودغيري', 'كنزة الحمزاوي'],
+      'تنمية مهارات التقديم الإذاعي، التحرير الصحفي الرقمي، التصوير التربوي، وإنتاج فقرات إذاعة براعم الجنوب والمجلة المدرسية.',
+    founded_at: '2023-09-20',
+    components: 'فريق الإذاعة الصباحية • وحدة التصوير والمونتاج • هيئة التحرير والمجلة',
+    supervisor: 'الأستاذ بدر الريمش',
+    members: [
+      { name: 'مريم الإدريسي', avatar_url: '' },
+      { name: 'طارق العلمي', avatar_url: '' },
+      { name: 'لجنة الصحافة المدرسية', avatar_url: '' },
+    ],
+    category_ids: [],
+    accent_color: '#1E40AF',
+    emblem: 'mic',
+    cover_url: '/src/assets/images/thumb_school_radio_1795563100335.jpg',
+    enabled: true,
+  },
+  {
+    id: 'club-science',
+    name: 'النادي العلمي والتكنولوجي',
+    slug: 'science-tech-club',
+    tagline: 'تجارب علمية، طاقة متجددة، واستكشاف بيئي مستدام',
+    goals:
+      'تحفيز الفضول العلمي والبحث التجريبي عبر مشاريع الطاقة الشمسية، الري الذكي، الحفاظ على البيئة، والتجارب المختبرية المبسطة.',
+    founded_at: '2024-10-05',
+    components: 'وحدة الطاقة والبيئة • مختبر التجارب الفيزيائية • خلية الابتكار الأخضر',
+    supervisor: 'الأستاذ منسق النادي العلمي',
+    members: [
+      { name: 'سلمى المنصوري', avatar_url: '' },
+      { name: 'يوسف بنعلي', avatar_url: '' },
+      { name: 'أمين الودغيري', avatar_url: '' },
+    ],
     category_ids: [],
     accent_color: '#047857',
     emblem: 'leaf',
@@ -426,18 +519,97 @@ export const DEFAULT_SCHOOL_CLUBS: SchoolClubItem[] = [
     enabled: true,
   },
   {
-    id: 'club-reading-art',
-    name: 'نادي القراءة والفنون التشكيلية',
-    slug: 'reading-art-club',
-    tagline: 'إبداع الريشة وجمال الكلمة المعبرة',
+    id: 'club-art-literary',
+    name: 'النادي الفني والأدبي',
+    slug: 'art-literary-club',
+    tagline: 'إبداع الريشة، الخط العربي، والمسرح والكتابة الأدبية',
     goals:
-      'تشجيع المطالعة الحرة، الخط العربي، الرسم التشكيلي، والزخرفة المغربية الأصيلة عبر الورشات الأسبوعية.',
-    supervisor: 'الأستاذة منسقة الورشات الفنية',
-    members: ['هبة السلاوي', 'كنزة الحمزاوي', 'سارة الفاسي'],
+      'صقل المواهب الفنية في الرسم التشكيلي والزخرفة المغربية والخط العربي إلى جانب الكتابة الأدبية والإلقاء المسرحي.',
+    founded_at: '2024-11-01',
+    components: 'محترف الفنون التشكيلية • ورشة الخط والزخرفة • خلية الإبداع الأدبي والمسرح',
+    supervisor: 'الأستاذة منسقة النادي الفني والأدبي',
+    members: [
+      { name: 'هبة السلاوي', avatar_url: '' },
+      { name: 'سارة الفاسي', avatar_url: '' },
+      { name: 'أمين الودغيري', avatar_url: '' },
+    ],
     category_ids: [],
-    accent_color: '#B45309',
+    accent_color: '#7C3AED',
     emblem: 'palette',
     cover_url: '/src/assets/images/thumb_art_calligraphy_1795563100612.jpg',
+    enabled: true,
+  },
+];
+
+export const DEFAULT_STUDENT_BADGES: StudentBadgeRule[] = [
+  {
+    id: 'badge-radio-voice',
+    label: 'صوت الإذاعة',
+    description: 'يُمنح للتلميذ الذي قدّم إنتاجاً صوتياً أو فقرة إذاعية منشورة.',
+    icon: 'mic',
+    accent_color: '#0284C7',
+    metric_key: 'audio_works',
+    threshold: 1,
+    enabled: true,
+  },
+  {
+    id: 'badge-experiments-pioneer',
+    label: 'رائد التجارب',
+    description: 'يُمنح للتلميذ الذي أنجز مشروعاً علمياً أو تجربة تطبيقية أو عرضاً تقنياً.',
+    icon: 'flask',
+    accent_color: '#059669',
+    metric_key: 'project_works',
+    threshold: 1,
+    enabled: true,
+  },
+  {
+    id: 'badge-club-member',
+    label: 'عضو نشط بالنادي',
+    description: 'يُمنح للتلميذ المسجل أو المشارك بإنتاجات مرتبطة بالأندية المدرسية.',
+    icon: 'users',
+    accent_color: '#4F46E5',
+    metric_key: 'club_active',
+    threshold: 1,
+    enabled: true,
+  },
+  {
+    id: 'badge-comp-star',
+    label: 'نجم المسابقة',
+    description: 'يُمنح للتلميذ المرشح أو الحائز على أصوات وتفاعل في المسابقات المدرسية.',
+    icon: 'star',
+    accent_color: '#D97706',
+    metric_key: 'comp_podium_or_votes',
+    threshold: 1,
+    enabled: true,
+  },
+  {
+    id: 'badge-challenge-champ',
+    label: 'بطل التحدي',
+    description: 'يُمنح للمتوج بالمركز الأول في إحدى المسابقات المدرسية المعتمدة.',
+    icon: 'trophy',
+    accent_color: '#E11D48',
+    metric_key: 'comp_winner',
+    threshold: 1,
+    enabled: true,
+  },
+  {
+    id: 'badge-excellence',
+    label: 'شارة التفوق',
+    description: 'يُمنح عند نشر عدد مميز من الإنتاجات الطلابية المتنوعة على المنصة.',
+    icon: 'award',
+    accent_color: '#1E40AF',
+    metric_key: 'total_works',
+    threshold: 2,
+    enabled: true,
+  },
+  {
+    id: 'badge-distinction',
+    label: 'شارة التميز',
+    description: 'يُمنح للأعمال المختارة في قائمة التميز أو التي حصدت تفاعلاً ومشاهدات لافتة.',
+    icon: 'sparkles',
+    accent_color: '#7C3AED',
+    metric_key: 'featured_or_views',
+    threshold: 1,
     enabled: true,
   },
 ];
@@ -696,6 +868,11 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   radio_requests_show_approved: '1',
   radio_ticker_include_requests: '1',
   radio_ticker_include_comments: '1',
+  radio_font_scale: 'normal',
+  radio_requests_font_scale: 'normal',
+  radio_ticker_speed: 'normal',
+  radio_ticker_marquee: '1',
+  radio_requests_auto_approve: '0',
   radio_schedule_enabled: '1',
   radio_schedule_title: 'جدول البرامج الإذاعية الأسبوعي',
   radio_schedule_placement: 'below_player',
@@ -713,6 +890,14 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   comments_style: 'cards',
   comments_show_role: '1',
   comments_limit: '20',
+  comments_auto_approve: '0',
+  student_badges_enabled: '1',
+  student_badges_config_json: JSON.stringify(DEFAULT_STUDENT_BADGES),
+  whatsapp_preview_enabled: '1',
+  whatsapp_preview_include_student: '1',
+  whatsapp_preview_include_category: '1',
+  whatsapp_preview_description_prefix: 'شاهد إبداعاً طلابياً جديداً على منصة المؤسسة:',
+  whatsapp_preview_fallback_image: '/src/assets/images/hero_school_cover_1795563098821.jpg',
   series_enabled: '1',
   series_show_in_nav: '1',
   series_nav_position: 'after_audio',
@@ -740,6 +925,23 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   competitions_show_results: '1',
   competitions_show_countdown: '1',
   competitions_json: JSON.stringify(DEFAULT_COMPETITIONS),
+  comp_minutes_directorate: 'الأكاديمية الجهوية للتربية والتكوين • المديرية الإقليمية',
+  comp_minutes_committee_note: 'تم التحقق من سلامة التصويت التفاعلي والنتائج المسجلة إلكترونياً واعتمادها من طرف لجنة الأنشطة المدرسية.',
+  comp_minutes_signature_label: 'توقيع رئيس اللجنة ومدير المؤسسة',
+  cert_school_name: 'مدرسة الحسن الداخل',
+  cert_directorate: 'وزارة التربية الوطنية والتعليم الأولي والرياضة',
+  cert_title: 'شهادة تفوق وإبداع مدرسي',
+  cert_subtitle: 'تقديراً للمشاركة المتميزة في الأنشطة والمسابقات التربوية',
+  cert_body_template: 'تشهد إدارة {school} ولجنة التحكيم التربوية بتفوق وتميز التلميذ(ة) {student} عن العمل الإبداعي «{work}» ضمن {competition}، وتتمنى له(ا) دوام التوفيق والعطاء.',
+  cert_logo_url: '/assets/aistudio/LOGO_e619da1e.png',
+  cert_stamp_url: '',
+  cert_stamp_text: 'ختم المؤسسة التربوية',
+  cert_signature_url: '',
+  cert_signature_label: 'مدير المؤسسة والمنسق التربوي',
+  cert_director_name: 'الأستاذ بدر الريمش',
+  cert_theme: 'royal-gold',
+  cert_accent_color: '#B45309',
+  cert_footer_note: 'حُررت هذه الشهادة رقمياً لتوثيق الإنجاز التربوي للتلميذ(ة).',
   scheduled_publishing_enabled: '1',
   audit_log_enabled: '1',
   dashboard_show_audit_log: '1',
@@ -819,6 +1021,10 @@ const EXPLICIT_EMPTY_ALLOWED_PREFIXES = [
   'text_color',
   'muted_text_',
   'home_promo_',
+  'student_badges_',
+  'whatsapp_',
+  'comp_minutes_',
+  'cert_',
 ];
 
 export function mergePlatformSettings(rawMap: Record<string, string | undefined>): PlatformSettings {
@@ -1112,6 +1318,19 @@ export function parseSeriesItemsJson(raw: string | undefined): WorkSeriesItem[] 
   }
 }
 
+export function getClubMemberNames(club: Pick<SchoolClubItem, 'members'>): string[] {
+  if (!Array.isArray(club.members)) return [];
+  return (club.members as unknown[])
+    .map((m) =>
+      typeof m === 'string'
+        ? m.trim()
+        : m && typeof m === 'object' && typeof (m as { name?: unknown }).name === 'string'
+          ? String((m as { name: string }).name).trim()
+          : ''
+    )
+    .filter(Boolean);
+}
+
 export function parseClubsListJson(raw: string | undefined): SchoolClubItem[] {
   if (raw === undefined || raw === null || raw === '') return [];
   try {
@@ -1133,9 +1352,22 @@ export function parseClubsListJson(raw: string | undefined): SchoolClubItem[] {
           : typeof item.members === 'string'
             ? item.members.split(/[,،\n]/g)
             : [];
-        const members = rawMembers
-          .map((m) => (typeof m === 'string' ? m.trim().slice(0, 80) : ''))
-          .filter(Boolean);
+        const members: SchoolClubMemberItem[] = rawMembers
+          .map((m): SchoolClubMemberItem | null => {
+            if (typeof m === 'string') {
+              const name = m.trim().slice(0, 80);
+              return name ? { name, avatar_url: '' } : null;
+            }
+            if (m && typeof m === 'object') {
+              const mo = m as { name?: unknown; avatar_url?: unknown };
+              const name = typeof mo.name === 'string' ? mo.name.trim().slice(0, 80) : '';
+              if (!name) return null;
+              const rawAv = typeof mo.avatar_url === 'string' ? normalizeImageUrl(mo.avatar_url.trim()) : '';
+              return { name, avatar_url: rawAv && isSafeUrl(rawAv) ? rawAv : '' };
+            }
+            return null;
+          })
+          .filter((m): m is SchoolClubMemberItem => Boolean(m));
         const category_ids = Array.isArray(item.category_ids)
           ? Array.from(
               new Set(
@@ -1157,6 +1389,8 @@ export function parseClubsListJson(raw: string | undefined): SchoolClubItem[] {
               : `club-${idx + 1}`,
           tagline: typeof item.tagline === 'string' ? item.tagline.trim().slice(0, 160) : '',
           goals: typeof item.goals === 'string' ? item.goals.trim().slice(0, 500) : '',
+          founded_at: typeof item.founded_at === 'string' ? item.founded_at.trim().slice(0, 40) : '',
+          components: typeof item.components === 'string' ? item.components.trim().slice(0, 320) : '',
           supervisor:
             typeof item.supervisor === 'string' ? item.supervisor.trim().slice(0, 100) : '',
           members,
@@ -1170,6 +1404,109 @@ export function parseClubsListJson(raw: string | undefined): SchoolClubItem[] {
   } catch {
     return [];
   }
+}
+
+export function parseStudentBadgesJson(raw: string | undefined): StudentBadgeRule[] {
+  if (raw === undefined || raw === null || raw === '') return DEFAULT_STUDENT_BADGES;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_STUDENT_BADGES;
+    const valid = parsed
+      .filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as { label?: unknown }).label === 'string' &&
+          String((item as { label?: unknown }).label).trim().length > 0
+      )
+      .map((item, idx) => {
+        const metricRaw = String(item.metric_key || 'total_works') as StudentBadgeMetricKey;
+        const metric_key: StudentBadgeMetricKey = VALID_BADGE_METRIC_KEYS.includes(metricRaw)
+          ? metricRaw
+          : 'total_works';
+        const colorRaw = typeof item.accent_color === 'string' ? item.accent_color.trim() : '';
+        const rawThresh = Number(item.threshold);
+        return {
+          id:
+            typeof item.id === 'string' && item.id.trim()
+              ? item.id.trim().slice(0, 60)
+              : `badge-${idx + 1}`,
+          label: String(item.label).trim().slice(0, 60),
+          description:
+            typeof item.description === 'string' ? item.description.trim().slice(0, 220) : '',
+          icon: typeof item.icon === 'string' && item.icon.trim() ? item.icon.trim().slice(0, 30) : 'award',
+          accent_color: /^#[0-9a-fA-F]{6}$/.test(colorRaw) ? colorRaw : '#1E40AF',
+          metric_key,
+          threshold: Number.isFinite(rawThresh) && rawThresh >= 1 ? Math.floor(rawThresh) : 1,
+          enabled: item.enabled !== false,
+        };
+      });
+    return valid.length > 0 ? valid : DEFAULT_STUDENT_BADGES;
+  } catch {
+    return DEFAULT_STUDENT_BADGES;
+  }
+}
+
+export function computeStudentBadgeStats(params: {
+  studentName: string;
+  works: WorkItem[];
+  clubs: SchoolClubItem[];
+  compAwards?: { nominatedCount?: number; podiumCount?: number; winnerCount?: number; totalVotes?: number };
+}): StudentBadgeStats {
+  const { studentName, works, clubs, compAwards } = params;
+  const cleanName = studentName.trim().toLowerCase();
+  const audioWorks = works.filter((w) => w.content_type === 'audio').length;
+  const projectWorks = works.filter((w) => w.content_type === 'project' || w.content_type === 'presentation').length;
+  const featuredOrViews =
+    works.filter((w) => w.featured).length +
+    works.filter((w) => Number(w.views_count || 0) >= 20 || Number(w.likes_count || 0) >= 5).length;
+
+  let clubHits = works.filter((w) => Boolean(w.club_id)).length;
+  if (cleanName) {
+    for (const club of clubs) {
+      if (!club.enabled) continue;
+      if (getClubMemberNames(club).some((m) => m.toLowerCase() === cleanName)) {
+        clubHits += 1;
+      } else if (works.some((w) => doesWorkMatchClub(w, club))) {
+        clubHits += 1;
+      }
+    }
+  }
+
+  return {
+    audio_works: audioWorks,
+    project_works: projectWorks,
+    club_active: clubHits,
+    comp_podium_or_votes: Number(compAwards?.nominatedCount || 0) + Number(compAwards?.podiumCount || 0) + (Number(compAwards?.totalVotes || 0) > 0 ? 1 : 0),
+    comp_winner: Number(compAwards?.winnerCount || 0),
+    total_works: works.length,
+    featured_or_views: featuredOrViews,
+  };
+}
+
+export function computeStudentBadges(
+  rules: StudentBadgeRule[],
+  stats?: StudentBadgeStats
+): StudentComputedBadge[] {
+  const s: StudentBadgeStats = stats || {
+    audio_works: 0,
+    project_works: 0,
+    club_active: 0,
+    comp_podium_or_votes: 0,
+    comp_winner: 0,
+    total_works: 0,
+    featured_or_views: 0,
+  };
+  return rules
+    .filter((r) => r.enabled)
+    .map((rule) => {
+      const current = Number(s[rule.metric_key] || 0);
+      return {
+        ...rule,
+        current_value: current,
+        earned: current >= Math.max(1, rule.threshold || 1),
+      };
+    });
 }
 
 export function resolveEffectiveCompetitionStatus(
@@ -1250,6 +1587,9 @@ export function parseCompetitionsJson(raw: string | undefined): CompetitionItem[
 }
 
 export function doesWorkMatchClub(work: WorkItem, club: SchoolClubItem): boolean {
+  if (work.club_id && club.id && work.club_id.trim() === club.id.trim()) {
+    return true;
+  }
   if (club.category_ids.length > 0) {
     const cats = new Set([
       work.category_id,
@@ -1265,8 +1605,9 @@ export function doesWorkMatchClub(work: WorkItem, club: SchoolClubItem): boolean
     .map((t) => t.replace(/^ال/, '').trim().toLowerCase())
     .filter((t) => t.length >= 3);
   if (shortTokens.some((tok) => haystack.includes(tok))) return true;
+  const memberNames = getClubMemberNames(club);
   if (
-    club.members.some(
+    memberNames.some(
       (m) => m.trim().length >= 3 && haystack.includes(m.trim().toLowerCase())
     )
   ) {

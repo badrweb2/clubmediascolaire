@@ -18,7 +18,7 @@ import {
 import { useApp } from '../context/AppContext.tsx';
 import { useRadio } from '../context/RadioContext.tsx';
 import { resolveRadioTheme } from '../lib/radioThemes.ts';
-import { isSettingEnabled } from '../lib/settingsDefaults.ts';
+import { isSettingEnabled, resolveAnnouncementDurationSec } from '../lib/settingsDefaults.ts';
 
 function formatSecs(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return '00:00';
@@ -449,20 +449,48 @@ export function FloatingRadioPlayer({
           </div>
 
           {/* Bottom Station Ticker Strip */}
-          {(tickerText || (mode === 'archive' && nextTrack)) && (
+          {(tickerRotationPool.length > 0 || (mode === 'archive' && nextTrack)) && (
             <div
-              className={`px-4 py-1 text-[11px] flex items-center justify-between gap-4 rounded-b-2xl ${theme.tickerBg}`}
+              className={`px-4 py-1.5 text-xs flex items-center justify-between gap-4 rounded-b-2xl overflow-hidden ${theme.tickerBg}`}
             >
-              <div className="truncate flex-1 flex items-center gap-2 min-w-0">
-                {activeTickerItem?.badge && (
-                  <span className="px-1.5 py-0.5 rounded bg-white/15 text-[10px] font-bold shrink-0">
-                    {activeTickerItem.badge}
+              {isSettingEnabled(settings.radio_ticker_marquee) && tickerRotationPool.length > 0 ? (
+                <div className="ticker-viewport flex-1 min-w-0 flex items-center">
+                  <div
+                    dir="rtl"
+                    style={
+                      {
+                        '--ticker-duration': `${resolveAnnouncementDurationSec(
+                          tickerRotationPool.map((t) => t.text).join(' • '),
+                          settings.radio_ticker_speed || 'normal'
+                        )}s`,
+                      } as React.CSSProperties
+                    }
+                    className="ticker-track animate-ticker-ltr inline-flex items-center gap-5 px-2"
+                  >
+                    {tickerRotationPool.map((item, idx) => (
+                      <span key={`${idx}-${item.text.slice(0, 10)}`} className="inline-flex items-center gap-2 whitespace-nowrap">
+                        {item.badge && (
+                          <span className="px-1.5 py-0.5 rounded bg-white/15 text-[10px] font-bold shrink-0">
+                            {item.badge}
+                          </span>
+                        )}
+                        <span>{item.text}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="truncate flex-1 flex items-center gap-2 min-w-0">
+                  {activeTickerItem?.badge && (
+                    <span className="px-1.5 py-0.5 rounded bg-white/15 text-[10px] font-bold shrink-0">
+                      {activeTickerItem.badge}
+                    </span>
+                  )}
+                  <span className="truncate">
+                    {tickerText || 'إذاعة براعم الجنوب التربوية — بث متواصل'}
                   </span>
-                )}
-                <span className="truncate">
-                  {tickerText || 'إذاعة براعم الجنوب التربوية — بث متواصل'}
-                </span>
-              </div>
+                </div>
+              )}
               {mode === 'archive' && nextTrack && (
                 <div className="hidden sm:block shrink-0 opacity-85 truncate max-w-[260px]">
                   التالي: {nextTrack.title}

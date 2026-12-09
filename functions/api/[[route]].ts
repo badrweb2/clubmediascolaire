@@ -12,6 +12,7 @@ import {
   DEFAULT_PLATFORM_SETTINGS,
   SETTING_KEYS,
   VALID_ANNOUNCEMENT_SPEEDS,
+  VALID_CERT_THEMES,
   VALID_CLUBS_PLACEMENTS,
   VALID_CLUBS_STYLES,
   VALID_COMMENTS_PLACEMENTS,
@@ -34,6 +35,7 @@ import {
   VALID_HONOR_ROLL_PLACEMENTS,
   VALID_HONOR_ROLL_STYLES,
   VALID_JINGLE_FREQUENCIES,
+  VALID_RADIO_FONT_SCALES,
   VALID_RADIO_REQUESTS_PLACEMENTS,
   VALID_RADIO_REQUESTS_STYLES,
   VALID_RADIO_SCHEDULE_PLACEMENTS,
@@ -44,6 +46,7 @@ import {
   VALID_SERIES_STYLES,
   VALID_SOCIAL_ICONS,
   VALID_UI_SOUND_PRESETS,
+  computeStudentBadgeStats,
   doesWorkMatchClub,
   isSafeSocialUrl,
   isSettingEnabled,
@@ -54,6 +57,7 @@ import {
   parseEventsCalendarJson,
   parseRadioScheduleJson,
   parseSeriesItemsJson,
+  parseStudentBadgesJson,
   resolveEffectiveCompetitionStatus,
 } from '../../src/lib/settingsDefaults.ts';
 import {
@@ -729,6 +733,9 @@ async function ensureD1Ready(db: D1Database): Promise<void> {
   if (!workCols.some((c) => c.name === 'primary_media_title')) {
     await db.prepare(`ALTER TABLE work_items ADD COLUMN primary_media_title TEXT NOT NULL DEFAULT ''`).run();
   }
+  if (!workCols.some((c) => c.name === 'club_id')) {
+    await db.prepare(`ALTER TABLE work_items ADD COLUMN club_id TEXT NOT NULL DEFAULT ''`).run();
+  }
 
   const sortOrderMigrated = await db
     .prepare(`SELECT value FROM platform_settings WHERE key = '_internal_work_sort_order_migrated'`)
@@ -1024,6 +1031,7 @@ function mapWorkRow(row: Record<string, unknown>): WorkItem {
     student_avatar_url: String(row.student_avatar_url || ''),
     grade_level: String(row.grade_level || ''),
     class_section: String(row.class_section || ''),
+    club_id: String(row.club_id || ''),
     publish_date: String(row.publish_date || ''),
     publish_at: String(row.publish_at || ''),
     series_id: String(row.series_id || ''),
@@ -1576,6 +1584,7 @@ function sanitizeWorkPayloadEdge(body: Record<string, unknown>) {
       student_avatar_url: studentAvatarUrl,
       grade_level: typeof body.grade_level === 'string' ? body.grade_level.trim() : '',
       class_section: typeof body.class_section === 'string' ? body.class_section.trim() : '',
+      club_id: typeof body.club_id === 'string' ? body.club_id.trim().slice(0, 60) : '',
       publish_date: publishDate,
       publish_at: publishAt,
       series_id: seriesId,
@@ -2069,6 +2078,10 @@ export async function onRequest(context: EventContext): Promise<Response> {
         include_video_as_audio: includeVideo,
         ticker_include_requests: isSettingEnabled(settings.radio_ticker_include_requests),
         ticker_include_comments: isSettingEnabled(settings.radio_ticker_include_comments),
+        font_scale: settings.radio_font_scale || 'normal',
+        requests_font_scale: settings.radio_requests_font_scale || 'normal',
+        ticker_speed: settings.radio_ticker_speed || 'normal',
+        ticker_marquee: isSettingEnabled(settings.radio_ticker_marquee),
       },
       approvedTickerExtras,
       tracks,
@@ -2372,18 +2385,23 @@ export async function onRequest(context: EventContext): Promise<Response> {
     if (authorName.length < 2) return jsonResponse({ error: 'يرجى كتابة الاسم (حرفان على الأقل).' }, 400);
     if (message.length < 3) return jsonResponse({ error: 'يرجى كتابة العبارة التشجيعية (3 أحرف على الأقل).' }, 400);
 
+    const autoApprove = settings.comments_auto_approve === '1';
+    const commentStatus = autoApprove ? 'approved' : 'pending';
     const res = await db
       .prepare(
         `INSERT INTO work_comments (work_id, author_name, author_role, message, status)
-         VALUES (?, ?, ?, ?, 'pending')`
+         VALUES (?, ?, ?, ?, ?)`
       )
-      .bind(id, authorName, authorRole, message)
+      .bind(id, authorName, authorRole, message, commentStatus)
       .run();
     return jsonResponse(
       {
         ok: true,
         id: res.meta?.last_row_id,
-        message: 'تم إرسال رسالتك التشجيعية بنجاح، وستظهر مباشرة بعد مراجعتها واعتمادها من الإدارة.',
+        status: commentStatus,
+        message: autoApprove
+          ? 'تم نشر عبارتك التشجيعية بنجاح!'
+          : 'تم إرسال رسالتك التشجيعية بنجاح، وستظهر مباشرة بعد مراجعتها واعتمادها من الإدارة.',
       },
       201
     );
@@ -2655,6 +2673,52 @@ export async function onRequest(context: EventContext): Promise<Response> {
       bucket.works.push(w);
     }
 
+    const clubsList = parseClubsListJson(settings.clubs_list_json);
+    const competitionsList = parseCompetitionsJson(settings.competitions_json).filter((c) => c.enabled);
+    const voteCountsRes = await db
+      .prepare(`SELECT competition_id, work_id, COUNT(*) AS cnt FROM competition_votes GROUP BY competition_id, work_id`)
+      .all<{ competition_id: string; work_id: number; cnt: number }>();
+    const compVotesByComp = new Map<string, Map<number, number>>();
+    for (const row of voteCountsRes.results || []) {
+      let cm = compVotesByComp.get(row.competition_id);
+      if (!cm) {
+        cm = new Map<number, number>();
+        compVotesByComp.set(row.competition_id, cm);
+      }
+      cm.set(Number(row.work_id), Number(row.cnt));
+    }
+    const workAwardMap = new Map<number, { nominated: number; podium: number; winner: number; votes: number }>();
+    for (const comp of competitionsList) {
+      const cm = compVotesByComp.get(comp.id);
+      const ranked = comp.work_ids
+        .map((wid) => ({ wid, votes: cm?.get(wid) || 0 }))
+        .sort((a, b) => b.votes - a.votes || a.wid - b.wid);
+      ranked.forEach((entry, idx) => {
+        const prev = workAwardMap.get(entry.wid) || { nominated: 0, podium: 0, winner: 0, votes: 0 };
+        prev.nominated += 1;
+        prev.votes += entry.votes;
+        if (idx < 3 && entry.votes > 0) prev.podium += 1;
+        if (idx === 0 && entry.votes > 0) prev.winner += 1;
+        workAwardMap.set(entry.wid, prev);
+      });
+    }
+    const computeAwardsForWorks = (studentWorks: WorkItem[]) => {
+      let nominatedCount = 0;
+      let podiumCount = 0;
+      let winnerCount = 0;
+      let totalVotes = 0;
+      for (const w of studentWorks) {
+        const a = workAwardMap.get(w.id);
+        if (a) {
+          nominatedCount += a.nominated;
+          podiumCount += a.podium;
+          winnerCount += a.winner;
+          totalVotes += a.votes;
+        }
+      }
+      return { nominatedCount, podiumCount, winnerCount, totalVotes };
+    };
+
     const sortedEntries: HonorRollEntry[] = Array.from(grouped.values())
       .sort(
         (a, b) =>
@@ -2674,9 +2738,18 @@ export async function onRequest(context: EventContext): Promise<Response> {
         latest_thumbnail: b.latest_thumbnail,
         latest_title: b.latest_title,
         categories: Array.from(b.categories),
+        badge_stats: computeStudentBadgeStats({
+          studentName: b.student_name,
+          works: b.works,
+          clubs: clubsList,
+          compAwards: computeAwardsForWorks(b.works),
+        }),
       }));
 
     const requestedBucket = studentNameQuery ? grouped.get(studentNameQuery) : undefined;
+    const requestedEntry = requestedBucket
+      ? sortedEntries.find((e) => e.student_name === requestedBucket.student_name)
+      : undefined;
     return jsonResponse({
       privacy_hidden: false,
       honorRoll: sortedEntries.slice(0, limit),
@@ -2691,6 +2764,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
             total_views: requestedBucket.total_views,
             total_likes: requestedBucket.total_likes,
             categories: Array.from(requestedBucket.categories),
+            badge_stats: requestedEntry?.badge_stats,
           }
         : null,
       works: requestedBucket ? requestedBucket.works : [],
@@ -2729,18 +2803,23 @@ export async function onRequest(context: EventContext): Promise<Response> {
       if (message.length < 3) {
         return jsonResponse({ error: 'يرجى كتابة نص الإهداء أو الاقتراح.' }, 400);
       }
+      const autoApproveReq = settings.radio_requests_auto_approve === '1';
+      const reqStatus = autoApproveReq ? 'approved' : 'pending';
       const res = await db
         .prepare(
           `INSERT INTO radio_requests (sender_name, sender_role, request_type, target_person, message, status)
-           VALUES (?, ?, ?, ?, ?, 'pending')`
+           VALUES (?, ?, ?, ?, ?, ?)`
         )
-        .bind(senderName, senderRole, requestType, targetPerson, message)
+        .bind(senderName, senderRole, requestType, targetPerson, message, reqStatus)
         .run();
       return jsonResponse(
         {
           ok: true,
           id: res.meta?.last_row_id,
-          message: 'تم إرسال رسالتك إلى فريق الإذاعة والإدارة للمراجعة بنجاح.',
+          status: reqStatus,
+          message: autoApproveReq
+            ? 'تم نشر رسالتك في قائمة الإذاعة بنجاح!'
+            : 'تم إرسال رسالتك إلى فريق الإذاعة والإدارة للمراجعة بنجاح.',
         },
         201
       );
@@ -3253,11 +3332,11 @@ export async function onRequest(context: EventContext): Promise<Response> {
 
       const insertSql = `
         INSERT INTO work_items (
-          title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+          title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, club_id, publish_date, publish_at, series_id, series_order,
           content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
           thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
           status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
       `;
 
       const stmts = prepared.map((entry) => {
@@ -3274,6 +3353,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
             d.student_avatar_url,
             d.grade_level,
             d.class_section,
+            d.club_id,
             d.publish_date,
             d.publish_at,
             d.series_id,
@@ -3348,11 +3428,11 @@ export async function onRequest(context: EventContext): Promise<Response> {
       const res = await db
         .prepare(`
           INSERT INTO work_items (
-            title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+            title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, club_id, publish_date, publish_at, series_id, series_order,
             content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
             thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
             status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
         `)
         .bind(
           d.title,
@@ -3362,6 +3442,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
           d.student_avatar_url,
           d.grade_level,
           d.class_section,
+          d.club_id,
           d.publish_date,
           finalPublishAt,
           d.series_id,
@@ -3542,7 +3623,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
         await db
           .prepare(`
             UPDATE work_items SET
-              title = ?, primary_media_title = ?, description = ?, student_name = ?, student_avatar_url = ?, grade_level = ?, class_section = ?,
+              title = ?, primary_media_title = ?, description = ?, student_name = ?, student_avatar_url = ?, grade_level = ?, class_section = ?, club_id = ?,
               publish_date = ?, publish_at = ?, series_id = ?, series_order = ?,
               content_type = ?, source_method = ?, original_url = ?,
               embed_url = ?, media_mime = ?, intro_audio_url = ?, thumbnail_url = ?, gallery_urls = ?, extra_media = ?,
@@ -3558,6 +3639,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
             d.student_avatar_url,
             d.grade_level,
             d.class_section,
+            d.club_id,
             d.publish_date,
             finalPublishAt,
             d.series_id,
@@ -3766,7 +3848,11 @@ export async function onRequest(context: EventContext): Promise<Response> {
               (k === 'hero_cover_url' ||
                 k === 'logo_url' ||
                 k === 'radio_logo_url' ||
-                k === 'radio_on_air_image_url') &&
+                k === 'radio_on_air_image_url' ||
+                k === 'whatsapp_preview_fallback_image' ||
+                k === 'cert_logo_url' ||
+                k === 'cert_stamp_url' ||
+                k === 'cert_signature_url') &&
               trimmed
             ) {
               if (!isSafeUrl(trimmed)) {
@@ -4168,6 +4254,40 @@ export async function onRequest(context: EventContext): Promise<Response> {
             if (k === 'home_promo_video_subtitle') {
               trimmed = trimmed.slice(0, 300);
             }
+            if (k === 'radio_font_scale' || k === 'radio_requests_font_scale') {
+              if (!VALID_RADIO_FONT_SCALES.includes(trimmed as (typeof VALID_RADIO_FONT_SCALES)[number])) {
+                trimmed = 'normal';
+              }
+            }
+            if (k === 'radio_ticker_speed') {
+              if (!VALID_ANNOUNCEMENT_SPEEDS.includes(trimmed as (typeof VALID_ANNOUNCEMENT_SPEEDS)[number])) {
+                trimmed = 'normal';
+              }
+            }
+            if (
+              k === 'radio_ticker_marquee' ||
+              k === 'radio_requests_auto_approve' ||
+              k === 'comments_auto_approve' ||
+              k === 'student_badges_enabled' ||
+              k === 'whatsapp_preview_enabled' ||
+              k === 'whatsapp_preview_include_student' ||
+              k === 'whatsapp_preview_include_category'
+            ) {
+              trimmed = trimmed === '0' ? '0' : '1';
+            }
+            if (k === 'student_badges_config_json') {
+              trimmed = JSON.stringify(parseStudentBadgesJson(trimmed || '[]'));
+            }
+            if (k === 'cert_theme') {
+              if (!VALID_CERT_THEMES.includes(trimmed as (typeof VALID_CERT_THEMES)[number])) {
+                trimmed = 'royal-gold';
+              }
+            }
+            if (k === 'cert_accent_color' && trimmed) {
+              if (!isValidHexColor(trimmed)) {
+                return jsonResponse({ error: 'صيغة لون الشهادة المدخل غير صالحة (استخدم HEX).' }, 400);
+              }
+            }
             if (k === 'audit_log_limit') {
               const lim = Number(trimmed);
               trimmed = Number.isFinite(lim) ? String(Math.max(10, Math.min(100, Math.floor(lim)))) : '25';
@@ -4487,7 +4607,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
 
     // Admin Backup Export & Restore
     if (method === 'GET' && path === '/api/admin/backup/export') {
-      if (!hasPermissionD1(auth, 'manage_settings')) {
+      if (!hasAnyPermissionD1(auth, ['manage_settings', 'manage_users'])) {
         return jsonResponse({ error: 'ليس لديك صلاحية تصدير النسخ الاحتياطية.' }, 403);
       }
       const [settings, catRes, works, reqRes, comRes, votesRes] = await Promise.all([
@@ -4520,7 +4640,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
     }
 
     if (method === 'POST' && path === '/api/admin/backup/restore') {
-      if (!hasPermissionD1(auth, 'manage_settings')) {
+      if (!hasAnyPermissionD1(auth, ['manage_settings', 'manage_users'])) {
         return jsonResponse({ error: 'ليس لديك صلاحية استعادة النسخ الاحتياطية.' }, 403);
       }
       const rawBody = (await request.json().catch(() => null)) as Record<string, unknown> | null;
@@ -4622,11 +4742,11 @@ export async function onRequest(context: EventContext): Promise<Response> {
           const wr = await db
             .prepare(`
               INSERT INTO work_items (
-                title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+                title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, club_id, publish_date, publish_at, series_id, series_order,
                 content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
                 thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids,
                 keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, url_slug, created_by, approved_by, is_sample
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `)
             .bind(
               d.title,
@@ -4636,6 +4756,7 @@ export async function onRequest(context: EventContext): Promise<Response> {
               d.student_avatar_url,
               d.grade_level,
               d.class_section,
+              d.club_id,
               d.publish_date,
               d.publish_at,
               d.series_id,

@@ -27,7 +27,7 @@ import { useApp } from '../../context/AppContext.tsx';
 import { AdminLayout } from './AdminLayout.tsx';
 import { ConfirmActionDropdown } from '../../components/ConfirmActionDropdown.tsx';
 import { TermReportPrintModal } from '../../components/TermReportPrintModal.tsx';
-import { CONTENT_TYPE_LABELS, formatArabicDate } from '../../lib/mediaUtils.ts';
+import { CONTENT_TYPE_LABELS, formatArabicDate, getWorkDetailPath } from '../../lib/mediaUtils.ts';
 import { downloadTermExcelReport } from '../../lib/termReports.ts';
 import type { AdminStats, AuditLogItem, PublishStatus, TermReportData } from '../../types.ts';
 
@@ -277,7 +277,7 @@ export function AdminDashboardPage() {
                 {hasPermission('manage_settings') && (
                   <button
                     type="button"
-                    onClick={() => navigate('/admin/settings')}
+                    onClick={() => navigate('/admin/settings?tab=community')}
                     className="px-3 py-1.5 rounded-lg bg-rose-700 text-white text-xs font-bold hover:bg-rose-800 cursor-pointer shrink-0"
                   >
                     مراجعة التعليقات
@@ -389,7 +389,7 @@ export function AdminDashboardPage() {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => navigate(`/work/${item.id}`)}
+                            onClick={() => navigate(getWorkDetailPath(item))}
                             className="text-xs font-medium text-slate-600 hover:underline cursor-pointer"
                           >
                             معاينة

@@ -12,6 +12,7 @@ import type {
   ContentType,
   ExtraMediaItem,
   PublishStatus,
+  SchoolClubItem,
   SourceMethod,
   WorkItem,
 } from '../types.ts';
@@ -22,6 +23,7 @@ export interface ParsedBulkWorkRow {
   student_name: string;
   grade_level: string;
   class_section: string;
+  club_id: string;
   content_type: ContentType;
   source_method: SourceMethod;
   original_url: string;
@@ -45,7 +47,8 @@ const EXCEL_COLUMNS = [
   { header: 'عنوان الإنتاج *', key: 'title', width: 34 },
   { header: 'صاحب الإنتاج / التلميذ', key: 'student_name', width: 26 },
   { header: 'المستوى الدراسي', key: 'grade_level', width: 24 },
-  { header: 'القسم / النادي', key: 'class_section', width: 18 },
+  { header: 'القسم', key: 'class_section', width: 16 },
+  { header: 'النادي المدرسي', key: 'club_name', width: 24 },
   { header: 'نوع المحتوى *', key: 'content_type', width: 22 },
   { header: 'طريقة الإضافة *', key: 'source_method', width: 22 },
   { header: 'رابط المحتوى الأساسي *', key: 'original_url', width: 42 },
@@ -76,12 +79,14 @@ function colLetter(colIdx1Based: number): string {
 export async function downloadLiveWorksExcel(options: {
   categories: Category[];
   works?: WorkItem[];
+  clubs?: SchoolClubItem[];
   includeExistingWorks?: boolean;
 }): Promise<void> {
-  const { categories, works = [], includeExistingWorks = false } = options;
+  const { categories, works = [], clubs = [], includeExistingWorks = false } = options;
   const mainCats = categories.filter((c) => c.parent_id === null);
   const subCats = categories.filter((c) => c.parent_id !== null);
   const catById = new Map(categories.map((c) => [c.id, c]));
+  const clubById = new Map(clubs.map((cl) => [cl.id, cl]));
 
   const mainCatNames = mainCats.map((c) => c.name);
   const subCatLabels = subCats.map((sub) => {
@@ -124,6 +129,7 @@ export async function downloadLiveWorksExcel(options: {
   });
 
   const gradeList = [...GRADE_LEVELS];
+  const clubNameList = clubs.length > 0 ? clubs.map((cl) => cl.name) : ['النادي العلمي والتكنولوجي'];
   const contentTypeList = Object.values(CONTENT_TYPE_LABELS);
   const sourceMethodList = Object.values(SOURCE_METHOD_LABELS);
   const statusList = ['منشور', 'مسودة'];
@@ -137,6 +143,7 @@ export async function downloadLiveWorksExcel(options: {
     { header: 'SubCategories', values: subCatLabels.length ? subCatLabels : ['بدون تصنيف فرعي'] },
     { header: 'Statuses', values: statusList },
     { header: 'Featured', values: featuredList },
+    { header: 'Clubs', values: clubNameList },
   ];
 
   listColumns.forEach((col, cIdx) => {
@@ -161,6 +168,7 @@ export async function downloadLiveWorksExcel(options: {
         .filter(Boolean)
         .join('، ');
       const extraMediaUrls = (w.extra_media || []).map((m) => m.original_url).join(' | ');
+      const clubObj = w.club_id ? clubById.get(w.club_id) : undefined;
 
       sheet.addRow({
         sort_order: w.sort_order || idx + 1,
@@ -168,6 +176,7 @@ export async function downloadLiveWorksExcel(options: {
         student_name: w.student_name,
         grade_level: w.grade_level,
         class_section: w.class_section,
+        club_name: clubObj?.name || '',
         content_type: CONTENT_TYPE_LABELS[w.content_type] || w.content_type,
         source_method: SOURCE_METHOD_LABELS[w.source_method] || w.source_method,
         original_url: w.original_url,
@@ -195,7 +204,8 @@ export async function downloadLiveWorksExcel(options: {
       title: 'مثال: مشروع مصباح ذكي بالطاقة الشمسية (احذف أو عدّل هذا السطر)',
       student_name: 'يوسف التازي ومجموعة النادي العلمي',
       grade_level: gradeList[5] || gradeList[0],
-      class_section: 'النادي العلمي',
+      class_section: '6/أ',
+      club_name: clubNameList[0] || '',
       content_type: CONTENT_TYPE_LABELS.project,
       source_method: SOURCE_METHOD_LABELS.gdrive,
       original_url: 'https://drive.google.com/file/d/1ExampleFileIdHere/view?usp=sharing',
@@ -217,12 +227,13 @@ export async function downloadLiveWorksExcel(options: {
   const maxRows = Math.max(300, works.length + 120);
   const validationColumns: Array<{ colIndex: number; listColIndex: number; count: number }> = [
     { colIndex: 4, listColIndex: 1, count: gradeList.length },
-    { colIndex: 6, listColIndex: 2, count: contentTypeList.length },
-    { colIndex: 7, listColIndex: 3, count: sourceMethodList.length },
-    { colIndex: 9, listColIndex: 4, count: Math.max(1, mainCatNames.length) },
-    { colIndex: 10, listColIndex: 5, count: Math.max(1, subCatLabels.length) },
-    { colIndex: 16, listColIndex: 6, count: statusList.length },
-    { colIndex: 17, listColIndex: 7, count: featuredList.length },
+    { colIndex: 6, listColIndex: 8, count: clubNameList.length },
+    { colIndex: 7, listColIndex: 2, count: contentTypeList.length },
+    { colIndex: 8, listColIndex: 3, count: sourceMethodList.length },
+    { colIndex: 10, listColIndex: 4, count: Math.max(1, mainCatNames.length) },
+    { colIndex: 11, listColIndex: 5, count: Math.max(1, subCatLabels.length) },
+    { colIndex: 17, listColIndex: 6, count: statusList.length },
+    { colIndex: 18, listColIndex: 7, count: featuredList.length },
   ];
 
   for (let rowIdx = 2; rowIdx <= maxRows; rowIdx++) {
@@ -344,12 +355,24 @@ const REVERSE_SOURCE_METHODS: Record<string, SourceMethod> = Object.entries(
 
 function mapRowsToBulkWorks(
   rawRows: string[][],
-  categories: Category[]
+  categories: Category[],
+  clubs: SchoolClubItem[] = []
 ): { rows: ParsedBulkWorkRow[]; errors: string[] } {
   const mainCats = categories.filter((c) => c.parent_id === null);
   const subCats = categories.filter((c) => c.parent_id !== null);
   const catByName = new Map<string, Category>();
   categories.forEach((c) => catByName.set(c.name.trim(), c));
+
+  const clubByNameOrId = new Map<string, string>();
+  clubs.forEach((cl) => {
+    clubByNameOrId.set(cl.id.trim().toLowerCase(), cl.id);
+    clubByNameOrId.set(cl.name.trim().toLowerCase(), cl.id);
+    if (cl.slug) clubByNameOrId.set(cl.slug.trim().toLowerCase(), cl.id);
+  });
+
+  // Backwards-compatible detection: legacy sheets had 19 columns (no club column at col index 5)
+  const headerRow = rawRows[0] || [];
+  const hasClubColumn = headerRow.length >= 20 || (headerRow[5] || '').includes('النادي');
 
   const parsedRows: ParsedBulkWorkRow[] = [];
   const errors: string[] = [];
@@ -359,25 +382,27 @@ function mapRowsToBulkWorks(
     if (!cols || cols.every((c) => !c.trim())) continue;
 
     const rowNum = i + 1;
+    const offset = hasClubColumn ? 1 : 0;
     const sortOrderRaw = (cols[0] || '').trim();
     const title = (cols[1] || '').trim();
     const studentName = (cols[2] || '').trim();
     const gradeLevel = (cols[3] || '').trim();
     const classSection = (cols[4] || '').trim();
-    const contentTypeRaw = (cols[5] || '').trim();
-    const sourceMethodRaw = (cols[6] || '').trim();
-    const originalUrl = (cols[7] || '').trim();
-    const mainCatName = (cols[8] || '').trim();
-    const subCatRaw = (cols[9] || '').trim();
-    const extraCatRaw = (cols[10] || '').trim();
-    const thumbRaw = (cols[11] || '').trim();
-    const galleryRaw = (cols[12] || '').trim();
-    const extraMediaRaw = (cols[13] || '').trim();
-    const publishDateRaw = (cols[14] || '').trim();
-    const statusRaw = (cols[15] || '').trim();
-    const featuredRaw = (cols[16] || '').trim();
-    const description = (cols[17] || '').trim();
-    const keywords = (cols[18] || '').trim();
+    const clubRaw = hasClubColumn ? (cols[5] || '').trim() : '';
+    const contentTypeRaw = (cols[5 + offset] || '').trim();
+    const sourceMethodRaw = (cols[6 + offset] || '').trim();
+    const originalUrl = (cols[7 + offset] || '').trim();
+    const mainCatName = (cols[8 + offset] || '').trim();
+    const subCatRaw = (cols[9 + offset] || '').trim();
+    const extraCatRaw = (cols[10 + offset] || '').trim();
+    const thumbRaw = (cols[11 + offset] || '').trim();
+    const galleryRaw = (cols[12 + offset] || '').trim();
+    const extraMediaRaw = (cols[13 + offset] || '').trim();
+    const publishDateRaw = (cols[14 + offset] || '').trim();
+    const statusRaw = (cols[15 + offset] || '').trim();
+    const featuredRaw = (cols[16 + offset] || '').trim();
+    const description = (cols[17 + offset] || '').trim();
+    const keywords = (cols[18 + offset] || '').trim();
 
     if (!title) {
       errors.push(`السطر ${rowNum}: عنوان الإنتاج مفقود.`);
@@ -469,6 +494,7 @@ function mapRowsToBulkWorks(
     const status: PublishStatus =
       statusRaw === 'مسودة' || statusRaw.toLowerCase() === 'draft' ? 'draft' : 'published';
     const featured = featuredRaw === 'نعم' || featuredRaw === '1' || featuredRaw.toLowerCase() === 'yes';
+    const resolvedClubId = clubRaw ? clubByNameOrId.get(clubRaw.toLowerCase()) || '' : '';
 
     parsedRows.push({
       sort_order: Number.isFinite(sortNum) && sortNum > 0 ? Math.floor(sortNum) : 0,
@@ -476,6 +502,7 @@ function mapRowsToBulkWorks(
       student_name: studentName,
       grade_level: gradeLevel,
       class_section: classSection,
+      club_id: resolvedClubId,
       content_type: mappedType || parsedUrl.contentType,
       source_method: mappedMethod || parsedUrl.sourceMethod,
       original_url: originalUrl,
@@ -501,13 +528,14 @@ function mapRowsToBulkWorks(
 
 export async function parseWorksSpreadsheetFile(
   file: File,
-  categories: Category[]
+  categories: Category[],
+  clubs: SchoolClubItem[] = []
 ): Promise<{ rows: ParsedBulkWorkRow[]; errors: string[] }> {
   const lower = file.name.toLowerCase();
   if (lower.endsWith('.csv') || lower.endsWith('.txt')) {
     const text = await file.text();
     const matrix = parseCsvLines(text);
-    return mapRowsToBulkWorks(matrix, categories);
+    return mapRowsToBulkWorks(matrix, categories, clubs);
   }
 
   const buffer = await file.arrayBuffer();
@@ -527,5 +555,5 @@ export async function parseWorksSpreadsheetFile(
     matrix.push(cols);
   });
 
-  return mapRowsToBulkWorks(matrix, categories);
+  return mapRowsToBulkWorks(matrix, categories, clubs);
 }

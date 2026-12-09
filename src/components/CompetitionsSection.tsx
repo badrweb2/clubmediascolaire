@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  Award,
   Calendar,
   CheckCircle2,
   Clock,
   Crown,
   ExternalLink,
   Eye,
+  FileText,
   Heart,
   Medal,
+  MessageSquare,
+  Star,
   Trophy,
   Vote,
 } from 'lucide-react';
@@ -16,6 +20,7 @@ import { useApp } from '../context/AppContext.tsx';
 import { getWorkDetailPath, isSafeUrl, normalizeImageUrl } from '../lib/mediaUtils.ts';
 import { isSettingEnabled } from '../lib/settingsDefaults.ts';
 import { resolveBackgroundStyle, resolveCardRadiusClass } from '../lib/themePresets.ts';
+import { CertificatePrintModal, CompetitionMinutesModal } from './CompetitionPrintModals.tsx';
 import type {
   CompetitionCardStyle,
   CompetitionPublicView,
@@ -151,6 +156,11 @@ export function CompetitionsSection({
   const [votingKey, setVotingKey] = useState<string | null>(null);
   const [feedbackByComp, setFeedbackByComp] = useState<Record<string, string>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [minutesComp, setMinutesComp] = useState<CompetitionPublicView | null>(null);
+  const [certModal, setCertModal] = useState<{
+    comp: CompetitionPublicView;
+    workId?: number | null;
+  } | null>(null);
 
   const cardBgStyle = resolveBackgroundStyle(settings.bg_cards, { isCard: true });
   const radiusClass = resolveCardRadiusClass(settings.card_radius);
@@ -465,6 +475,27 @@ export function CompetitionsSection({
                     </div>
                   </div>
                 )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setMinutesComp(comp)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-blue-200 bg-blue-50 text-xs font-bold text-[#1E40AF] hover:bg-blue-100 transition-colors cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>محضر النتائج</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCertModal({ comp, workId: comp.nominees[0]?.work.id ?? null })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-xs font-bold text-amber-900 hover:bg-amber-100 transition-colors cursor-pointer"
+                    >
+                      <Award className="w-3.5 h-3.5 text-amber-700" />
+                      <span>طباعة شهادة التفوق</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -687,10 +718,113 @@ export function CompetitionsSection({
                   })}
                 </div>
               )}
+
+              {comp.nominees.length > 0 && (
+                <div className="pt-4 border-t border-slate-200/80 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Crown className="w-4 h-4 text-amber-600" />
+                      <h4 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                        الثلاثة الأوائل — لوحة التميز والتفوق
+                      </h4>
+                    </div>
+                    <span className="text-[11px] text-slate-500">
+                      تصنيف تلقائي حسب الأصوات والتفاعل
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {comp.nominees.slice(0, 3).map((topNom, rIdx) => {
+                      const rankMeta =
+                        rIdx === 0
+                          ? {
+                              label: 'المركز الأول',
+                              cardClass: 'border-amber-300 bg-gradient-to-br from-amber-50 to-white',
+                              badgeClass: 'bg-amber-400 text-slate-950',
+                            }
+                          : rIdx === 1
+                            ? {
+                                label: 'المركز الثاني',
+                                cardClass: 'border-slate-300 bg-gradient-to-br from-slate-50 to-white',
+                                badgeClass: 'bg-slate-200 text-slate-900',
+                              }
+                            : {
+                                label: 'المركز الثالث',
+                                cardClass: 'border-orange-200 bg-gradient-to-br from-orange-50/70 to-white',
+                                badgeClass: 'bg-orange-200 text-orange-950',
+                              };
+                      const topPath = getWorkDetailPath(topNom.work);
+                      return (
+                        <div
+                          key={`top3-${comp.id}-${topNom.work.id}`}
+                          className={`rounded-xl border p-3.5 flex flex-col justify-between gap-2.5 shadow-2xs ${rankMeta.cardClass}`}
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${rankMeta.badgeClass}`}
+                              >
+                                <Medal className="w-3 h-3" />
+                                <span>{rankMeta.label}</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setCertModal({ comp, workId: topNom.work.id })}
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 hover:text-amber-950 hover:underline cursor-pointer"
+                              >
+                                <Award className="w-3.5 h-3.5" />
+                                <span>شهادة التفوق</span>
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => navigate(topPath)}
+                              className="font-bold text-xs sm:text-sm text-slate-900 hover:text-[#1E40AF] hover:underline text-right line-clamp-1 block cursor-pointer"
+                            >
+                              {topNom.work.title}
+                            </button>
+                            {showStudentName && topNom.work.student_name && (
+                              <p className="text-[11px] text-slate-600 truncate">
+                                {topNom.work.student_name}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 text-[11px] font-semibold tabular-nums">
+                            <span className="inline-flex items-center gap-1 text-amber-700">
+                              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+                              <span>{topNom.votes} نجمة / صوت</span>
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-slate-600">
+                              <MessageSquare className="w-3.5 h-3.5 text-blue-600" />
+                              <span>{topNom.work.comments_count ?? 0} تعليق</span>
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           );
         })}
       </div>
+
+      <CompetitionMinutesModal
+        open={Boolean(minutesComp)}
+        competition={minutesComp}
+        settings={settings}
+        onClose={() => setMinutesComp(null)}
+      />
+      <CertificatePrintModal
+        open={Boolean(certModal)}
+        competition={certModal?.comp ?? null}
+        initialWorkId={certModal?.workId ?? null}
+        settings={settings}
+        onClose={() => setCertModal(null)}
+      />
     </div>
   );
 }

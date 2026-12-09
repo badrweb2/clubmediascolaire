@@ -2,22 +2,62 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   ArrowUpLeft,
+  Award,
   Eye,
+  Flame,
+  FlaskConical,
   FolderKanban,
   GraduationCap,
   Heart,
   Medal,
+  Mic,
   Search,
   Sparkles,
+  Star,
   Trophy,
   UserCheck,
+  Users,
 } from 'lucide-react';
-import type { HonorRollEntry, HonorRollStyle, StudentPortfolioResponse, WorkItem } from '../../types.ts';
-import { isSettingEnabled } from '../../lib/settingsDefaults.ts';
+import type {
+  HonorRollEntry,
+  HonorRollStyle,
+  StudentPortfolioResponse,
+  WorkItem,
+} from '../../types.ts';
+import {
+  computeStudentBadges,
+  computeStudentBadgeStats,
+  isSettingEnabled,
+  parseClubsListJson,
+  parseStudentBadgesJson,
+} from '../../lib/settingsDefaults.ts';
 import { isSafeUrl, normalizeImageUrl } from '../../lib/mediaUtils.ts';
 import { resolveBackgroundStyle, resolveCardRadiusClass } from '../../lib/themePresets.ts';
 import { useApp } from '../../context/AppContext.tsx';
 import { WorkCard } from '../../components/WorkCard.tsx';
+
+function renderStudentBadgeIcon(icon: string, className = 'w-3.5 h-3.5') {
+  switch (icon) {
+    case 'mic':
+      return <Mic className={className} />;
+    case 'flask':
+      return <FlaskConical className={className} />;
+    case 'users':
+      return <Users className={className} />;
+    case 'star':
+      return <Star className={className} />;
+    case 'trophy':
+      return <Trophy className={className} />;
+    case 'award':
+      return <Award className={className} />;
+    case 'flame':
+      return <Flame className={className} />;
+    case 'medal':
+      return <Medal className={className} />;
+    default:
+      return <Sparkles className={className} />;
+  }
+}
 
 export function HonorRollSection({
   title,
@@ -35,6 +75,11 @@ export function HonorRollSection({
   const { navigate, settings } = useApp();
   const showStudentName = isSettingEnabled(settings.privacy_show_student_name);
   const showGrade = isSettingEnabled(settings.privacy_show_grade_section);
+  const badgesEnabled = isSettingEnabled(settings.student_badges_enabled);
+  const badgeRules = useMemo(
+    () => parseStudentBadgesJson(settings.student_badges_config_json),
+    [settings.student_badges_config_json]
+  );
   const cardBgStyle = resolveBackgroundStyle(settings.bg_cards, { isCard: true });
   const radiusClass = resolveCardRadiusClass(settings.card_radius);
 
@@ -217,6 +262,31 @@ export function HonorRollSection({
                   </div>
                 )}
 
+                {badgesEnabled && entry.badge_stats && (() => {
+                  const earned = computeStudentBadges(badgeRules, entry.badge_stats).filter((b) => b.earned);
+                  if (earned.length === 0) return null;
+                  return (
+                    <div className="flex flex-wrap gap-1.5">
+                      {earned.slice(0, 4).map((badge) => (
+                        <span
+                          key={badge.id}
+                          style={{ backgroundColor: badge.accent_color || '#1E40AF' }}
+                          title={badge.description}
+                          className="inline-flex items-center gap-1 text-[10px] font-bold text-white px-2 py-0.5 rounded-full shadow-2xs"
+                        >
+                          {renderStudentBadgeIcon(badge.icon, 'w-2.5 h-2.5')}
+                          <span>{badge.label}</span>
+                        </span>
+                      ))}
+                      {earned.length > 4 && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                          +{earned.length - 4}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 <div className="pt-3 border-t border-slate-200/70 flex items-center justify-between text-xs text-slate-600 tabular-nums">
                   <span className="font-bold text-[#1E40AF] inline-flex items-center gap-1">
                     <FolderKanban className="w-3.5 h-3.5" />
@@ -350,86 +420,175 @@ export function StudentProfilePage() {
                   '';
                 const normalizedAvatar = rawAvatar ? normalizeImageUrl(rawAvatar) : '';
                 const hasAvatar = Boolean(normalizedAvatar && isSafeUrl(normalizedAvatar)) && !heroAvatarFailed;
+                const badgesEnabled = isSettingEnabled(settings.student_badges_enabled);
+                const badgeRules = parseStudentBadgesJson(settings.student_badges_config_json);
+                const badgeStats =
+                  data.student?.badge_stats ||
+                  computeStudentBadgeStats({
+                    works: worksList,
+                    clubs: parseClubsListJson(settings.clubs_list_json),
+                    studentName: data.student?.student_name || '',
+                  });
+                const computedBadges = badgesEnabled ? computeStudentBadges(badgeRules, badgeStats) : [];
+                const earnedBadges = computedBadges.filter((b) => b.earned);
 
                 return (
-                  <div
-                    data-preserve-color="true"
-                    className="rounded-3xl bg-gradient-to-br from-[#0F172A] via-[#1E3A8A] to-[#1D4ED8] text-white p-6 sm:p-8 shadow-lg"
-                  >
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-                      <div className="flex items-start gap-4 sm:gap-5">
-                        <div
-                          className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden shrink-0 flex items-center justify-center border-2 shadow-md ${
-                            hasAvatar
-                              ? 'border-white/40 bg-white'
-                              : 'border-white/30 bg-white/15 p-2 text-center backdrop-blur-xs'
-                          }`}
-                        >
-                          {hasAvatar ? (
-                            <img
-                              key={normalizedAvatar}
-                              src={normalizedAvatar}
-                              alt={data.student.student_name}
-                              referrerPolicy="no-referrer"
-                              onError={() => setHeroAvatarFailed(true)}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <span className="text-xs sm:text-sm font-bold leading-snug text-white line-clamp-3 break-words">
-                              {data.student.student_name}
+                  <>
+                    <div
+                      data-preserve-color="true"
+                      className="rounded-3xl bg-gradient-to-br from-[#0F172A] via-[#1E3A8A] to-[#1D4ED8] text-white p-6 sm:p-8 shadow-lg"
+                    >
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+                        <div className="flex items-start gap-4 sm:gap-5">
+                          <div
+                            className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden shrink-0 flex items-center justify-center border-2 shadow-md ${
+                              hasAvatar
+                                ? 'border-white/40 bg-white'
+                                : 'border-white/30 bg-white/15 p-2 text-center backdrop-blur-xs'
+                            }`}
+                          >
+                            {hasAvatar ? (
+                              <img
+                                key={normalizedAvatar}
+                                src={normalizedAvatar}
+                                alt={data.student.student_name}
+                                referrerPolicy="no-referrer"
+                                onError={() => setHeroAvatarFailed(true)}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <span className="text-xs sm:text-sm font-bold leading-snug text-white line-clamp-3 break-words">
+                                {data.student.student_name}
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-amber-400/20 text-amber-200 border border-amber-300/30 mb-2">
+                              <Sparkles className="w-3.5 h-3.5" />
+                              <span>ملف التلميذ المبدع — الموسم {settings.academic_year}</span>
                             </span>
-                          )}
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
+                                {data.student.student_name}
+                              </h1>
+                              {badgesEnabled && earnedBadges.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {earnedBadges.map((badge) => (
+                                    <span
+                                      key={badge.id}
+                                      style={{ backgroundColor: badge.accent_color || '#F59E0B' }}
+                                      title={badge.description}
+                                      className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full text-white shadow-sm ring-1 ring-white/30"
+                                    >
+                                      {renderStudentBadgeIcon(badge.icon, 'w-3 h-3')}
+                                      <span>{badge.label}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            {showGrade && (data.student.grade_level || data.student.class_section) && (
+                              <p className="mt-1.5 text-sm text-blue-100">
+                                {[data.student.grade_level, data.student.class_section].filter(Boolean).join(' · ')}
+                              </p>
+                            )}
+                            {data.student.categories.length > 0 && (
+                              <div className="mt-3 flex flex-wrap gap-1.5">
+                                {data.student.categories.map((cat) => (
+                                  <span
+                                    key={cat}
+                                    className="text-xs px-2.5 py-0.5 rounded-full bg-white/15 text-blue-50 border border-white/15"
+                                  >
+                                    {cat}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                        <div>
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-amber-400/20 text-amber-200 border border-amber-300/30 mb-2">
-                            <Sparkles className="w-3.5 h-3.5" />
-                            <span>ملف التلميذ المبدع — الموسم {settings.academic_year}</span>
-                          </span>
-                          <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
-                            {data.student.student_name}
-                          </h1>
-                      {showGrade && (data.student.grade_level || data.student.class_section) && (
-                        <p className="mt-1.5 text-sm text-blue-100">
-                          {[data.student.grade_level, data.student.class_section].filter(Boolean).join(' · ')}
-                        </p>
-                      )}
-                      {data.student.categories.length > 0 && (
-                        <div className="mt-3 flex flex-wrap gap-1.5">
-                          {data.student.categories.map((cat) => (
-                            <span
-                              key={cat}
-                              className="text-xs px-2.5 py-0.5 rounded-full bg-white/15 text-blue-50 border border-white/15"
-                            >
-                              {cat}
+
+                        <div className="grid grid-cols-3 gap-3 shrink-0">
+                          <div className="rounded-2xl bg-white/15 border border-white/20 px-4 py-3 text-center">
+                            <div className="text-xl sm:text-2xl font-extrabold tabular-nums">
+                              {data.student.works_count}
+                            </div>
+                            <div className="text-xs text-blue-100 mt-0.5">إنتاج منشور</div>
+                          </div>
+                          <div className="rounded-2xl bg-white/15 border border-white/20 px-4 py-3 text-center">
+                            <div className="text-xl sm:text-2xl font-extrabold tabular-nums">
+                              {data.student.total_likes}
+                            </div>
+                            <div className="text-xs text-blue-100 mt-0.5">تشجيع</div>
+                          </div>
+                          <div className="rounded-2xl bg-white/15 border border-white/20 px-4 py-3 text-center">
+                            <div className="text-xl sm:text-2xl font-extrabold tabular-nums">
+                              {data.student.total_views}
+                            </div>
+                            <div className="text-xs text-blue-100 mt-0.5">مشاهدة</div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {badgesEnabled && computedBadges.length > 0 && (
+                      <section className="bg-white border border-slate-200 rounded-3xl p-6 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center shrink-0">
+                              <Award className="w-4 h-4" />
                             </span>
+                            <div>
+                              <h2 className="text-base sm:text-lg font-bold text-slate-900">
+                                أوسمة وشارات الإنجاز ({earnedBadges.length} / {computedBadges.length})
+                              </h2>
+                              <p className="text-xs text-slate-500">
+                                تُمنح الأوسمة تلقائياً بناءً على نشاط التلميذ في الإذاعة والأندية والمسابقات وإنتاجاته المنشورة
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                          {computedBadges.map((badge) => (
+                            <div
+                              key={badge.id}
+                              className={`rounded-2xl border p-3.5 flex items-start gap-3 transition-all ${
+                                badge.earned
+                                  ? 'bg-gradient-to-br from-white to-blue-50/40 border-slate-200 shadow-xs'
+                                  : 'bg-slate-50/70 border-slate-200/70 opacity-65'
+                              }`}
+                            >
+                              <div
+                                style={badge.earned ? { backgroundColor: badge.accent_color } : undefined}
+                                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                                  badge.earned ? 'text-white shadow-xs' : 'bg-slate-200 text-slate-500'
+                                }`}
+                              >
+                                {renderStudentBadgeIcon(badge.icon, 'w-5 h-5')}
+                              </div>
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center justify-between gap-1">
+                                  <h3 className="text-xs font-bold text-slate-900 truncate">{badge.label}</h3>
+                                  <span
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                                      badge.earned
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-slate-200 text-slate-600'
+                                    }`}
+                                  >
+                                    {badge.earned ? 'مكتسب' : `${badge.current_value}/${badge.threshold}`}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-slate-500 leading-relaxed line-clamp-2">
+                                  {badge.description}
+                                </p>
+                              </div>
+                            </div>
                           ))}
                         </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-3 shrink-0">
-                    <div className="rounded-2xl bg-white/15 border border-white/20 px-4 py-3 text-center">
-                      <div className="text-xl sm:text-2xl font-extrabold tabular-nums">
-                        {data.student.works_count}
-                      </div>
-                      <div className="text-xs text-blue-100 mt-0.5">إنتاج منشور</div>
-                    </div>
-                    <div className="rounded-2xl bg-white/15 border border-white/20 px-4 py-3 text-center">
-                      <div className="text-xl sm:text-2xl font-extrabold tabular-nums">
-                        {data.student.total_likes}
-                      </div>
-                      <div className="text-xs text-blue-100 mt-0.5">تشجيع</div>
-                    </div>
-                    <div className="rounded-2xl bg-white/15 border border-white/20 px-4 py-3 text-center">
-                      <div className="text-xl sm:text-2xl font-extrabold tabular-nums">
-                        {data.student.total_views}
-                      </div>
-                      <div className="text-xs text-blue-100 mt-0.5">مشاهدة</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
+                      </section>
+                    )}
+                  </>
                 );
               })()}
 

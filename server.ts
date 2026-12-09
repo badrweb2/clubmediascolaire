@@ -53,6 +53,7 @@ import {
   ALL_ADMIN_PERMISSIONS,
   SETTING_KEYS,
   VALID_ANNOUNCEMENT_SPEEDS,
+  VALID_CERT_THEMES,
   VALID_CLUBS_PLACEMENTS,
   VALID_CLUBS_STYLES,
   VALID_COMMENTS_PLACEMENTS,
@@ -75,6 +76,7 @@ import {
   VALID_HONOR_ROLL_PLACEMENTS,
   VALID_HONOR_ROLL_STYLES,
   VALID_JINGLE_FREQUENCIES,
+  VALID_RADIO_FONT_SCALES,
   VALID_RADIO_REQUESTS_PLACEMENTS,
   VALID_RADIO_REQUESTS_STYLES,
   VALID_RADIO_SCHEDULE_PLACEMENTS,
@@ -85,6 +87,7 @@ import {
   VALID_SERIES_STYLES,
   VALID_SOCIAL_ICONS,
   VALID_UI_SOUND_PRESETS,
+  computeStudentBadgeStats,
   doesWorkMatchClub,
   isSafeSocialUrl,
   isSettingEnabled,
@@ -94,8 +97,10 @@ import {
   parseEventsCalendarJson,
   parseRadioScheduleJson,
   parseSeriesItemsJson,
+  parseStudentBadgesJson,
   resolveEffectiveCompetitionStatus,
 } from './src/lib/settingsDefaults.ts';
+import { applyOgMetadataToHtml, resolveOgMetadataForRoute } from './src/lib/ogMeta.ts';
 import {
   assemblePublicRadioTracks,
   buildRadioM3uPlaylist,
@@ -447,6 +452,10 @@ app.get('/api/public/radio', async (_req, res) => {
       include_video_as_audio: isSettingEnabled(settings.radio_include_video_as_audio),
       ticker_include_requests: isSettingEnabled(settings.radio_ticker_include_requests),
       ticker_include_comments: isSettingEnabled(settings.radio_ticker_include_comments),
+      font_scale: settings.radio_font_scale || 'normal',
+      requests_font_scale: settings.radio_requests_font_scale || 'normal',
+      ticker_speed: settings.radio_ticker_speed || 'normal',
+      ticker_marquee: isSettingEnabled(settings.radio_ticker_marquee),
     },
     approvedTickerExtras,
     tracks,
@@ -768,17 +777,22 @@ app.post('/api/public/works/:id/comments', (req, res) => {
     return;
   }
 
+  const autoApprove = settings.comments_auto_approve === '1';
+  const commentStatus = autoApprove ? 'approved' : 'pending';
   const result = db
     .prepare(
       `INSERT INTO work_comments (work_id, author_name, author_role, message, status)
-       VALUES (?, ?, ?, ?, 'pending')`
+       VALUES (?, ?, ?, ?, ?)`
     )
-    .run(id, authorName, authorRole, message);
+    .run(id, authorName, authorRole, message, commentStatus);
 
   res.status(201).json({
     ok: true,
     id: Number(result.lastInsertRowid),
-    message: 'تم إرسال رسالتك التشجيعية بنجاح، وستظهر مباشرة بعد مراجعتها واعتمادها من الإدارة.',
+    status: commentStatus,
+    message: autoApprove
+      ? 'تم نشر عبارتك التشجيعية بنجاح!'
+      : 'تم إرسال رسالتك التشجيعية بنجاح، وستظهر مباشرة بعد مراجعتها واعتمادها من الإدارة.',
   });
 });
 
@@ -1088,6 +1102,54 @@ app.get('/api/public/students', (req, res) => {
     bucket.works.push(w);
   }
 
+  const clubsList = parseClubsListJson(settings.clubs_list_json);
+  const competitionsList = parseCompetitionsJson(settings.competitions_json).filter((c) => c.enabled);
+  const compVoteRows = db
+    .prepare(`SELECT competition_id, work_id, COUNT(*) AS cnt FROM competition_votes GROUP BY competition_id, work_id`)
+    .all() as Array<{ competition_id: string; work_id: number; cnt: number }>;
+  const compVotesByComp = new Map<string, Map<number, number>>();
+  for (const row of compVoteRows) {
+    let cm = compVotesByComp.get(row.competition_id);
+    if (!cm) {
+      cm = new Map<number, number>();
+      compVotesByComp.set(row.competition_id, cm);
+    }
+    cm.set(Number(row.work_id), Number(row.cnt));
+  }
+
+  const workAwardMap = new Map<number, { nominated: number; podium: number; winner: number; votes: number }>();
+  for (const comp of competitionsList) {
+    const cm = compVotesByComp.get(comp.id);
+    const ranked = comp.work_ids
+      .map((wid) => ({ wid, votes: cm?.get(wid) || 0 }))
+      .sort((a, b) => b.votes - a.votes || a.wid - b.wid);
+    ranked.forEach((entry, idx) => {
+      const prev = workAwardMap.get(entry.wid) || { nominated: 0, podium: 0, winner: 0, votes: 0 };
+      prev.nominated += 1;
+      prev.votes += entry.votes;
+      if (idx < 3 && entry.votes > 0) prev.podium += 1;
+      if (idx === 0 && entry.votes > 0) prev.winner += 1;
+      workAwardMap.set(entry.wid, prev);
+    });
+  }
+
+  const computeAwardsForWorks = (studentWorks: WorkItem[]) => {
+    let nominatedCount = 0;
+    let podiumCount = 0;
+    let winnerCount = 0;
+    let totalVotes = 0;
+    for (const w of studentWorks) {
+      const a = workAwardMap.get(w.id);
+      if (a) {
+        nominatedCount += a.nominated;
+        podiumCount += a.podium;
+        winnerCount += a.winner;
+        totalVotes += a.votes;
+      }
+    }
+    return { nominatedCount, podiumCount, winnerCount, totalVotes };
+  };
+
   const sortedEntries: HonorRollEntry[] = Array.from(grouped.values())
     .sort(
       (a, b) =>
@@ -1107,9 +1169,16 @@ app.get('/api/public/students', (req, res) => {
       latest_thumbnail: b.latest_thumbnail,
       latest_title: b.latest_title,
       categories: Array.from(b.categories),
+      badge_stats: computeStudentBadgeStats({
+        studentName: b.student_name,
+        works: b.works,
+        clubs: clubsList,
+        compAwards: computeAwardsForWorks(b.works),
+      }),
     }));
 
   const requestedBucket = studentNameQuery ? grouped.get(studentNameQuery) : undefined;
+  const requestedEntry = requestedBucket ? sortedEntries.find((e) => e.student_name === requestedBucket.student_name) : undefined;
 
   res.json({
     privacy_hidden: false,
@@ -1125,6 +1194,7 @@ app.get('/api/public/students', (req, res) => {
           total_views: requestedBucket.total_views,
           total_likes: requestedBucket.total_likes,
           categories: Array.from(requestedBucket.categories),
+          badge_stats: requestedEntry?.badge_stats,
         }
       : null,
     works: requestedBucket ? requestedBucket.works : [],
@@ -1168,17 +1238,22 @@ app.post('/api/public/radio/requests', (req, res) => {
     return;
   }
 
+  const autoApproveReq = settings.radio_requests_auto_approve === '1';
+  const reqStatus = autoApproveReq ? 'approved' : 'pending';
   const result = db
     .prepare(
       `INSERT INTO radio_requests (sender_name, sender_role, request_type, target_person, message, status)
-       VALUES (?, ?, ?, ?, ?, 'pending')`
+       VALUES (?, ?, ?, ?, ?, ?)`
     )
-    .run(senderName, senderRole, requestType, targetPerson, message);
+    .run(senderName, senderRole, requestType, targetPerson, message, reqStatus);
 
   res.status(201).json({
     ok: true,
     id: Number(result.lastInsertRowid),
-    message: 'تم إرسال رسالتك إلى فريق الإذاعة والإدارة للمراجعة بنجاح.',
+    status: reqStatus,
+    message: autoApproveReq
+      ? 'تم نشر رسالتك في قائمة الإذاعة بنجاح!'
+      : 'تم إرسال رسالتك إلى فريق الإذاعة والإدارة للمراجعة بنجاح.',
   });
 });
 
@@ -1747,6 +1822,7 @@ function sanitizeWorkPayload(body: Record<string, unknown>) {
   const studentAvatarUrl = normalizedStudentAvatar && isSafeUrl(normalizedStudentAvatar) ? normalizedStudentAvatar : '';
   const gradeLevel = typeof body.grade_level === 'string' ? body.grade_level.trim() : '';
   const classSection = typeof body.class_section === 'string' ? body.class_section.trim() : '';
+  const clubId = typeof body.club_id === 'string' ? body.club_id.trim().slice(0, 60) : '';
   const publishDate =
     typeof body.publish_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.publish_date.trim())
       ? body.publish_date.trim()
@@ -1891,6 +1967,7 @@ function sanitizeWorkPayload(body: Record<string, unknown>) {
       student_avatar_url: studentAvatarUrl,
       grade_level: gradeLevel,
       class_section: classSection,
+      club_id: clubId,
       publish_date: publishDate,
       publish_at: publishAt,
       series_id: seriesId,
@@ -1992,11 +2069,11 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req: Admin
 
   const insertStmt = db.prepare(`
     INSERT INTO work_items (
-      title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+      title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, club_id, publish_date, publish_at, series_id, series_order,
       content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
       thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
       status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
   `);
 
   try {
@@ -2014,6 +2091,7 @@ app.post('/api/admin/works/bulk', requirePermission('manage_works'), (req: Admin
         d.student_avatar_url,
         d.grade_level,
         d.class_section,
+        d.club_id,
         d.publish_date,
         d.publish_at,
         d.series_id,
@@ -2094,11 +2172,11 @@ app.post('/api/admin/works', requireAnyPermission(['manage_works', 'submit_pendi
   const result = db
     .prepare(`
       INSERT INTO work_items (
-        title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+        title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, club_id, publish_date, publish_at, series_id, series_order,
         content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
         thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids, keywords,
         status, featured, embed_status, embed_note, sort_order, url_slug, created_by, approved_by, is_sample
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
     `)
     .run(
       d.title,
@@ -2108,6 +2186,7 @@ app.post('/api/admin/works', requireAnyPermission(['manage_works', 'submit_pendi
       d.student_avatar_url,
       d.grade_level,
       d.class_section,
+      d.club_id,
       d.publish_date,
       finalPublishAt,
       d.series_id,
@@ -2198,7 +2277,7 @@ app.put('/api/admin/works/:id', requireAnyPermission(['manage_works', 'submit_pe
 
   db.prepare(`
       UPDATE work_items SET
-        title = ?, primary_media_title = ?, description = ?, student_name = ?, student_avatar_url = ?, grade_level = ?, class_section = ?,
+        title = ?, primary_media_title = ?, description = ?, student_name = ?, student_avatar_url = ?, grade_level = ?, class_section = ?, club_id = ?,
         publish_date = ?, publish_at = ?, series_id = ?, series_order = ?,
         content_type = ?, source_method = ?, original_url = ?,
         embed_url = ?, media_mime = ?, intro_audio_url = ?, thumbnail_url = ?, gallery_urls = ?, extra_media = ?,
@@ -2214,6 +2293,7 @@ app.put('/api/admin/works/:id', requireAnyPermission(['manage_works', 'submit_pe
       d.student_avatar_url,
       d.grade_level,
       d.class_section,
+      d.club_id,
       d.publish_date,
       finalPublishAt,
       d.series_id,
@@ -2546,7 +2626,11 @@ app.put('/api/admin/settings', requirePermission('manage_settings'), (req, res) 
         (key === 'hero_cover_url' ||
           key === 'logo_url' ||
           key === 'radio_logo_url' ||
-          key === 'radio_on_air_image_url') &&
+          key === 'radio_on_air_image_url' ||
+          key === 'whatsapp_preview_fallback_image' ||
+          key === 'cert_logo_url' ||
+          key === 'cert_stamp_url' ||
+          key === 'cert_signature_url') &&
         trimmed
       ) {
         if (!isSafeUrl(trimmed)) {
@@ -2950,6 +3034,41 @@ app.put('/api/admin/settings', requirePermission('manage_settings'), (req, res) 
       if (key === 'home_promo_video_subtitle') {
         trimmed = trimmed.slice(0, 300);
       }
+      if (key === 'radio_font_scale' || key === 'radio_requests_font_scale') {
+        if (!VALID_RADIO_FONT_SCALES.includes(trimmed as (typeof VALID_RADIO_FONT_SCALES)[number])) {
+          trimmed = 'normal';
+        }
+      }
+      if (key === 'radio_ticker_speed') {
+        if (!VALID_ANNOUNCEMENT_SPEEDS.includes(trimmed as (typeof VALID_ANNOUNCEMENT_SPEEDS)[number])) {
+          trimmed = 'normal';
+        }
+      }
+      if (
+        key === 'radio_ticker_marquee' ||
+        key === 'radio_requests_auto_approve' ||
+        key === 'comments_auto_approve' ||
+        key === 'student_badges_enabled' ||
+        key === 'whatsapp_preview_enabled' ||
+        key === 'whatsapp_preview_include_student' ||
+        key === 'whatsapp_preview_include_category'
+      ) {
+        trimmed = trimmed === '0' ? '0' : '1';
+      }
+      if (key === 'student_badges_config_json') {
+        trimmed = JSON.stringify(parseStudentBadgesJson(trimmed || '[]'));
+      }
+      if (key === 'cert_theme') {
+        if (!VALID_CERT_THEMES.includes(trimmed as (typeof VALID_CERT_THEMES)[number])) {
+          trimmed = 'royal-gold';
+        }
+      }
+      if (key === 'cert_accent_color' && trimmed) {
+        if (!isValidHexColor(trimmed)) {
+          res.status(400).json({ error: 'صيغة لون الشهادة المدخل غير صالحة (استخدم HEX).' });
+          return;
+        }
+      }
       if (key === 'audit_log_limit') {
         const lim = Number(trimmed);
         trimmed = Number.isFinite(lim) ? String(Math.max(10, Math.min(100, Math.floor(lim)))) : '25';
@@ -3268,7 +3387,7 @@ app.get('/api/admin/reports/term', requireAnyPermission(['manage_works', 'manage
 });
 
 // ---------- Admin Platform Backup Export & Restore ----------
-app.get('/api/admin/backup/export', requirePermission('manage_settings'), (_req, res) => {
+app.get('/api/admin/backup/export', requireAnyPermission(['manage_settings', 'manage_users']), (_req, res) => {
   const settings = getSettings();
   const categories = db
     .prepare('SELECT id, name, slug, parent_id, description, sort_order, created_at FROM categories ORDER BY id ASC')
@@ -3297,7 +3416,7 @@ app.get('/api/admin/backup/export', requirePermission('manage_settings'), (_req,
   });
 });
 
-app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req: AdminRequest, res) => {
+app.post('/api/admin/backup/restore', requireAnyPermission(['manage_settings', 'manage_users']), (req: AdminRequest, res) => {
   const backup = req.body?.bundle && typeof req.body.bundle === 'object' ? req.body.bundle : req.body;
   if (!backup || typeof backup !== 'object' || backup.format !== 'alhassan-platform-backup-v1') {
     res.status(400).json({ error: 'ملف النسخة الاحتياطية غير صالح أو غير متوافق مع صيغة المنصة.' });
@@ -3374,11 +3493,11 @@ app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req
       db.prepare('DELETE FROM work_items').run();
       const insertWork = db.prepare(`
         INSERT INTO work_items (
-          title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, publish_date, publish_at, series_id, series_order,
+          title, primary_media_title, description, student_name, student_avatar_url, grade_level, class_section, club_id, publish_date, publish_at, series_id, series_order,
           content_type, source_method, original_url, embed_url, media_mime, intro_audio_url,
           thumbnail_url, gallery_urls, extra_media, category_id, subcategory_id, extra_category_ids,
           keywords, status, featured, embed_status, embed_note, views_count, likes_count, sort_order, url_slug, created_by, approved_by, is_sample
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const rawWork of incomingWorks) {
         const w = rawWork as Record<string, unknown>;
@@ -3407,6 +3526,7 @@ app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req
           d.student_avatar_url,
           d.grade_level,
           d.class_section,
+          d.club_id,
           d.publish_date,
           d.publish_at,
           d.series_id,
@@ -3529,6 +3649,72 @@ app.post('/api/admin/backup/restore', requirePermission('manage_settings'), (req
   }
 });
 
+function injectDynamicOgMeta(req: express.Request, rawHtml: string): string {
+  try {
+    const settings = getSettings();
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    const host = req.get('host') || 'localhost:3000';
+    const origin = `${proto}://${host}`;
+    const pathname = req.path || '/';
+    const search = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+
+    let matchedWork: WorkItem | null = null;
+    const typeWorkMatch = pathname.match(/^\/(audio|video|image|pdf|presentation|project)\/(.+)$/);
+    const legacyWorkMatch = pathname.match(/^\/work\/([^/]+)$/);
+    if (typeWorkMatch) {
+      matchedWork = resolvePublicWorkMatch({
+        typeParam: typeWorkMatch[1],
+        pathParam: decodeURIComponent(typeWorkMatch[2]),
+      });
+    } else if (legacyWorkMatch) {
+      matchedWork = resolvePublicWorkMatch({ idParam: decodeURIComponent(legacyWorkMatch[1]) });
+    }
+
+    let matchedClub = null;
+    const clubMatch = pathname.match(/^\/clubs\/([^/]+)$/);
+    if (clubMatch) {
+      const targetSlug = decodeURIComponent(clubMatch[1] || '').trim().toLowerCase();
+      const clubs = parseClubsListJson(settings.clubs_list_json).filter((c) => c.enabled);
+      matchedClub = clubs.find((c) => c.slug.toLowerCase() === targetSlug || c.id.toLowerCase() === targetSlug) || null;
+    }
+
+    let matchedCompetition = null;
+    if (pathname === '/competition' || pathname === '/competitions') {
+      const comps = parseCompetitionsJson(settings.competitions_json).filter((c) => c.enabled);
+      matchedCompetition = comps[0] || null;
+    }
+
+    let studentName = '';
+    let studentAvatarUrl = '';
+    if (pathname === '/student' && typeof req.query.name === 'string' && req.query.name.trim()) {
+      studentName = req.query.name.trim();
+      const vis = buildPublicWorkVisibilitySql('w.');
+      const studentWorks = queryWorksWithJoins(
+        `WHERE ${vis.sql} AND w.embed_status != 'blocked' AND w.student_name = ?`,
+        [...vis.params, studentName],
+        'w.id DESC',
+        3
+      );
+      studentAvatarUrl = studentWorks.find((w) => w.student_avatar_url)?.student_avatar_url || '';
+    }
+
+    const meta = resolveOgMetadataForRoute({
+      pathname,
+      search,
+      origin,
+      settings,
+      work: matchedWork,
+      club: matchedClub,
+      competition: matchedCompetition,
+      studentName,
+      studentAvatarUrl,
+    });
+    return applyOgMetadataToHtml(rawHtml, meta);
+  } catch {
+    return rawHtml;
+  }
+}
+
 // ---------- Vite / Production Static Setup ----------
 async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
@@ -3538,13 +3724,43 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    app.get('*', async (req, res, next) => {
+      const reqPath = req.path || '/';
+      if (
+        reqPath.startsWith('/api/') ||
+        reqPath.startsWith('/@') ||
+        reqPath.startsWith('/src/') ||
+        reqPath.startsWith('/node_modules/') ||
+        reqPath.startsWith('/assets/') ||
+        /\.[a-zA-Z0-9]+$/.test(reqPath) ||
+        !req.accepts('html')
+      ) {
+        next();
+        return;
+      }
+      try {
+        const indexPath = path.resolve(process.cwd(), 'index.html');
+        const template = fs.readFileSync(indexPath, 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, template);
+        const withOg = injectDynamicOgMeta(req, transformed);
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').end(withOg);
+      } catch (err) {
+        next(err);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
-      app.get('*', (_req, res) => {
-        res.sendFile(path.join(distDir, 'index.html'));
+      app.use(express.static(distDir, { index: false }));
+      app.get('*', (req, res) => {
+        const indexPath = path.join(distDir, 'index.html');
+        if (!fs.existsSync(indexPath)) {
+          res.status(404).end('Not found');
+          return;
+        }
+        const html = fs.readFileSync(indexPath, 'utf-8');
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').end(injectDynamicOgMeta(req, html));
       });
     }
   }

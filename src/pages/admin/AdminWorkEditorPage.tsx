@@ -37,7 +37,7 @@ import {
   sanitizeCustomUrlSlug,
   slugifyWorkTitleFallback,
 } from '../../lib/mediaUtils.ts';
-import { parseSeriesItemsJson } from '../../lib/settingsDefaults.ts';
+import { parseClubsListJson, parseSeriesItemsJson } from '../../lib/settingsDefaults.ts';
 
 function isoToLocalDatetimeInput(iso?: string): string {
   if (!iso) return '';
@@ -109,6 +109,10 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
     () => parseSeriesItemsJson(settings.series_items_json),
     [settings.series_items_json]
   );
+  const availableClubs = useMemo(
+    () => parseClubsListJson(settings.clubs_list_json),
+    [settings.clubs_list_json]
+  );
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(Boolean(editId));
@@ -132,6 +136,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
   const [avatarPreviewError, setAvatarPreviewError] = useState(false);
   const [gradeLevel, setGradeLevel] = useState<string>(GRADE_LEVELS[5]);
   const [classSection, setClassSection] = useState('');
+  const [clubId, setClubId] = useState('');
   const [publishDate, setPublishDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [publishAtLocal, setPublishAtLocal] = useState('');
   const [seriesId, setSeriesId] = useState('');
@@ -219,6 +224,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
         setStudentAvatarUrl(item.student_avatar_url || '');
         setGradeLevel(item.grade_level);
         setClassSection(item.class_section);
+        setClubId(item.club_id || '');
         setPublishDate(item.publish_date);
         setPublishAtLocal(isoToLocalDatetimeInput(item.publish_at));
         setSeriesId(item.series_id || '');
@@ -506,6 +512,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
         student_avatar_url: studentAvatarUrl.trim() ? normalizeImageUrl(studentAvatarUrl.trim()) : '',
         grade_level: gradeLevel,
         class_section: classSection.trim(),
+        club_id: clubId.trim(),
         publish_date: publishDate,
         publish_at:
           effectiveStatus === 'scheduled' ? localDatetimeInputToIso(publishAtLocal) : '',
@@ -544,6 +551,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
       setUrlSlug(res.item.url_slug || '');
       setPrimaryMediaTitle(res.item.primary_media_title || '');
       setStudentAvatarUrl(res.item.student_avatar_url || '');
+      setClubId(res.item.club_id || '');
       setStatus(res.item.status);
       setPublishAtLocal(isoToLocalDatetimeInput(res.item.publish_at));
       setSeriesId(res.item.series_id || '');
@@ -1338,7 +1346,7 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
 
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                    القسم أو النادي (اختياري)
+                    القسم (اختياري)
                   </label>
                   <input
                     type="text"
@@ -1347,6 +1355,24 @@ export function AdminWorkEditorPage({ editId }: { editId?: number }) {
                     placeholder="مثال: القسم 6/أ"
                     className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-900"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                    النادي المدرسي (اختياري)
+                  </label>
+                  <select
+                    value={clubId}
+                    onChange={(e) => setClubId(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                  >
+                    <option value="">بدون نادٍ محدد</option>
+                    {availableClubs.map((club) => (
+                      <option key={club.id} value={club.id}>
+                        {club.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div>

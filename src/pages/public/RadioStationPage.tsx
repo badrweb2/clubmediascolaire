@@ -23,9 +23,9 @@ import { useApp } from '../../context/AppContext.tsx';
 import { useRadio } from '../../context/RadioContext.tsx';
 import { resolveRadioTheme } from '../../lib/radioThemes.ts';
 import { isSafeUrl, normalizeImageUrl } from '../../lib/mediaUtils.ts';
-import { isSettingEnabled, parseRadioScheduleJson } from '../../lib/settingsDefaults.ts';
+import { isSettingEnabled, parseRadioScheduleJson, resolveAnnouncementDurationSec } from '../../lib/settingsDefaults.ts';
 import { RadioRequestsWidget } from '../../components/RadioRequestsWidget.tsx';
-import type { RadioRequestsPlacement, RadioSchedulePlacement, RadioScheduleStyle } from '../../types.ts';
+import type { RadioFontScale, RadioRequestsPlacement, RadioSchedulePlacement, RadioScheduleStyle } from '../../types.ts';
 
 function formatSecs(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return '00:00';
@@ -165,6 +165,51 @@ export function RadioStationPage() {
   const requestsEnabled = isSettingEnabled(settings.radio_requests_enabled);
   const requestsPlacement = (settings.radio_requests_placement as RadioRequestsPlacement) || 'radio_bottom';
 
+  const radioFontScale = (settings.radio_font_scale as RadioFontScale | undefined) || 'normal';
+  const radioScale =
+    radioFontScale === 'compact'
+      ? {
+          title: 'text-2xl sm:text-3xl lg:text-4xl',
+          subtitle: 'text-xs sm:text-sm',
+          nowPlaying: 'text-sm sm:text-base',
+          scheduleTitle: 'text-sm sm:text-base',
+          scheduleCardTitle: 'text-xs sm:text-sm',
+          ticker: 'text-xs',
+        }
+      : radioFontScale === 'large'
+        ? {
+            title: 'text-4xl sm:text-5xl lg:text-6xl',
+            subtitle: 'text-base sm:text-lg',
+            nowPlaying: 'text-lg sm:text-xl',
+            scheduleTitle: 'text-lg sm:text-xl',
+            scheduleCardTitle: 'text-base',
+            ticker: 'text-sm sm:text-base',
+          }
+        : radioFontScale === 'xlarge'
+          ? {
+              title: 'text-4xl sm:text-6xl lg:text-7xl',
+              subtitle: 'text-lg sm:text-xl',
+              nowPlaying: 'text-xl sm:text-2xl',
+              scheduleTitle: 'text-xl sm:text-2xl',
+              scheduleCardTitle: 'text-lg',
+              ticker: 'text-base sm:text-lg',
+            }
+          : {
+              title: 'text-3xl sm:text-4xl lg:text-5xl',
+              subtitle: 'text-sm sm:text-base',
+              nowPlaying: 'text-base sm:text-lg',
+              scheduleTitle: 'text-base sm:text-lg',
+              scheduleCardTitle: 'text-sm',
+              ticker: 'text-xs sm:text-sm',
+            };
+
+  const tickerMarqueeEnabled = isSettingEnabled(settings.radio_ticker_marquee);
+  const joinedTickerSummary = tickerRotationPool.map((i) => i.text).join(' • ');
+  const tickerDurationSec = resolveAnnouncementDurationSec(
+    joinedTickerSummary || stationName,
+    settings.radio_ticker_speed || 'normal'
+  );
+
   const isAnimatingBars = showVisualizer && playing && !inJingleTransition;
   const resolvedRadioLogo = normalizeImageUrl(settings.radio_logo_url || '');
   useEffect(() => {
@@ -198,7 +243,7 @@ export function RadioStationPage() {
               <CalendarClock className={`w-4 h-4 ${theme.accentText}`} />
             </span>
             <div>
-              <h2 className="text-base sm:text-lg font-bold">
+              <h2 className={`${radioScale.scheduleTitle} font-bold`}>
                 {settings.radio_schedule_title || 'جدول البرامج الإذاعية الأسبوعي'}
               </h2>
               <p className={`text-xs ${theme.subText}`}>مواعيد الفقرات والنشرات التربوية الأسبوعية</p>
@@ -234,7 +279,7 @@ export function RadioStationPage() {
                         {item.time_slot}
                       </span>
                     </div>
-                    <h3 className="text-sm font-bold pt-1">{item.program_name}</h3>
+                    <h3 className={`${radioScale.scheduleCardTitle} font-bold pt-1`}>{item.program_name}</h3>
                     {item.host_name && <p className={`text-xs ${theme.subText}`}>إعداد: {item.host_name}</p>}
                     {item.description && <p className={`text-xs opacity-80 line-clamp-2`}>{item.description}</p>}
                   </div>
@@ -252,7 +297,7 @@ export function RadioStationPage() {
                     <div>
                       <div className="flex items-center gap-2">
                         <span className={`text-xs font-bold ${theme.accentText}`}>{item.day}</span>
-                        <span className="font-bold text-sm">{item.program_name}</span>
+                        <span className={`font-bold ${radioScale.scheduleCardTitle}`}>{item.program_name}</span>
                       </div>
                       {item.description && <p className={`text-xs mt-0.5 ${theme.subText}`}>{item.description}</p>}
                     </div>
@@ -407,10 +452,10 @@ export function RadioStationPage() {
                   </div>
                 )}
                 <div>
-                  <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold">
+                  <h1 className={`font-display ${radioScale.title} font-bold`}>
                     {stationName}
                   </h1>
-                  <p className={`text-sm sm:text-base mt-1.5 ${theme.subText}`}>{stationSubtitle}</p>
+                  <p className={`${radioScale.subtitle} mt-1.5 ${theme.subText}`}>{stationSubtitle}</p>
                 </div>
               </div>
 
@@ -489,7 +534,7 @@ export function RadioStationPage() {
                         ? 'القناة المباشرة الحية'
                         : 'يُبث الآن على الأثير:'}
                   </div>
-                  <div className="text-base sm:text-lg font-bold truncate mt-0.5">
+                  <div className={`${radioScale.nowPlaying} font-bold truncate mt-0.5`}>
                     {inJingleTransition
                       ? jingleLabel
                       : errorMessage
@@ -645,18 +690,44 @@ export function RadioStationPage() {
           )}
         </div>
 
-        {(tickerText || (mode === 'archive' && nextTrack)) && (
-          <footer className={`rounded-2xl px-5 py-3 text-xs sm:text-sm ${theme.tickerBg} flex flex-wrap items-center justify-between gap-4`}>
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              {activeTickerItem?.badge && (
-                <span className="px-2 py-0.5 rounded-md bg-white/20 text-[11px] font-bold shrink-0">
-                  {activeTickerItem.badge}
-                </span>
-              )}
-              <span className="truncate">{tickerText}</span>
-            </div>
+        {(tickerRotationPool.length > 0 || (mode === 'archive' && nextTrack)) && (
+          <footer className={`rounded-2xl px-4 sm:px-5 py-3 ${radioScale.ticker} ${theme.tickerBg} flex flex-wrap items-center justify-between gap-4 overflow-hidden`}>
+            {tickerMarqueeEnabled && tickerRotationPool.length > 0 ? (
+              <div className="ticker-viewport flex-1 min-w-0 flex items-center">
+                <div
+                  dir="rtl"
+                  style={{ '--ticker-duration': `${tickerDurationSec}s` } as React.CSSProperties}
+                  className="ticker-track animate-ticker-ltr inline-flex items-center gap-6 px-3 font-medium"
+                >
+                  {tickerRotationPool.map((item, idx) => (
+                    <span key={`${idx}-${item.text.slice(0, 12)}`} className="inline-flex items-center gap-2 whitespace-nowrap">
+                      {idx > 0 && (
+                        <span className="opacity-50 select-none" aria-hidden="true">
+                          ✦
+                        </span>
+                      )}
+                      {item.badge && (
+                        <span className="px-2 py-0.5 rounded-md bg-white/20 text-[11px] font-bold shrink-0">
+                          {item.badge}
+                        </span>
+                      )}
+                      <span>{item.text}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                {activeTickerItem?.badge && (
+                  <span className="px-2 py-0.5 rounded-md bg-white/20 text-[11px] font-bold shrink-0">
+                    {activeTickerItem.badge}
+                  </span>
+                )}
+                <span className="truncate">{tickerText}</span>
+              </div>
+            )}
             {mode === 'archive' && nextTrack && (
-              <span className="opacity-80 shrink-0">
+              <span className="opacity-85 shrink-0 font-semibold">
                 الفقرة القادمة: {nextTrack.title}
               </span>
             )}

@@ -46,6 +46,7 @@ export interface WorkItem {
   student_avatar_url?: string;
   grade_level: string;
   class_section: string;
+  club_id?: string;
   publish_date: string;
   publish_at?: string;
   series_id?: string;
@@ -232,6 +233,11 @@ export interface PlatformSettings {
   radio_requests_show_approved: string;
   radio_ticker_include_requests: string;
   radio_ticker_include_comments: string;
+  radio_font_scale: string;
+  radio_requests_font_scale: string;
+  radio_ticker_speed: string;
+  radio_ticker_marquee: string;
+  radio_requests_auto_approve: string;
   radio_schedule_enabled: string;
   radio_schedule_title: string;
   radio_schedule_placement: string;
@@ -252,6 +258,16 @@ export interface PlatformSettings {
   comments_style: string;
   comments_show_role: string;
   comments_limit: string;
+  comments_auto_approve: string;
+  // Automatic Student Achievement Badges
+  student_badges_enabled: string;
+  student_badges_config_json: string;
+  // WhatsApp Rich Link Previews
+  whatsapp_preview_enabled: string;
+  whatsapp_preview_include_student: string;
+  whatsapp_preview_include_category: string;
+  whatsapp_preview_description_prefix: string;
+  whatsapp_preview_fallback_image: string;
   // Series & Playlists System
   series_enabled: string;
   series_show_in_nav: string;
@@ -273,7 +289,7 @@ export interface PlatformSettings {
   clubs_show_goals: string;
   clubs_show_works_count: string;
   clubs_list_json: string;
-  // Interactive Competitions & Voting
+  // Interactive Competitions, Minutes & Printable Certificates
   competitions_enabled: string;
   competitions_title: string;
   competitions_placement: string;
@@ -282,6 +298,23 @@ export interface PlatformSettings {
   competitions_show_results: string;
   competitions_show_countdown: string;
   competitions_json: string;
+  comp_minutes_directorate: string;
+  comp_minutes_committee_note: string;
+  comp_minutes_signature_label: string;
+  cert_school_name: string;
+  cert_directorate: string;
+  cert_title: string;
+  cert_subtitle: string;
+  cert_body_template: string;
+  cert_logo_url: string;
+  cert_stamp_url: string;
+  cert_stamp_text: string;
+  cert_signature_url: string;
+  cert_signature_label: string;
+  cert_director_name: string;
+  cert_theme: string;
+  cert_accent_color: string;
+  cert_footer_note: string;
   // Scheduled Publishing, Audit Log & Term Reports
   scheduled_publishing_enabled: string;
   audit_log_enabled: string;
@@ -325,6 +358,8 @@ export type CompetitionsPlacement = 'home_top' | 'home_bottom' | 'competitions_p
 export type CompetitionsStyle = 'podium' | 'cards' | 'compact';
 export type CompetitionCardStyle = 'inherit' | 'podium' | 'cards' | 'compact' | 'royal-gold' | 'glass-modern';
 export type HomePromoVideoPlacement = 'below_hero' | 'above_hero_media' | 'home_bottom';
+export type RadioFontScale = 'compact' | 'normal' | 'large' | 'xlarge';
+export type CertThemeId = 'royal-gold' | 'academic-blue' | 'emerald-honor' | 'classic-border';
 
 export interface WorkCommentItem {
   id: number;
@@ -358,19 +393,61 @@ export interface WorkSeriesItem {
   enabled: boolean;
 }
 
+export interface SchoolClubMemberItem {
+  name: string;
+  avatar_url?: string;
+}
+
 export interface SchoolClubItem {
   id: string;
   name: string;
   slug: string;
   tagline: string;
   goals: string;
+  founded_at?: string;
+  components?: string;
   supervisor: string;
-  members: string[];
+  members: SchoolClubMemberItem[];
   category_ids: number[];
   accent_color: string;
   emblem: string;
   cover_url: string;
   enabled: boolean;
+}
+
+export type StudentBadgeMetricKey =
+  | 'audio_works'
+  | 'project_works'
+  | 'club_active'
+  | 'comp_podium_or_votes'
+  | 'comp_winner'
+  | 'total_works'
+  | 'featured_or_views';
+
+export interface StudentBadgeRule {
+  id: string;
+  label: string;
+  description: string;
+  icon: string;
+  accent_color: string;
+  metric_key: StudentBadgeMetricKey;
+  threshold: number;
+  enabled: boolean;
+}
+
+export interface StudentComputedBadge extends StudentBadgeRule {
+  current_value: number;
+  earned: boolean;
+}
+
+export interface StudentBadgeStats {
+  audio_works: number;
+  project_works: number;
+  club_active: number;
+  comp_podium_or_votes: number;
+  comp_winner: number;
+  total_works: number;
+  featured_or_views: number;
 }
 
 export interface CompetitionItem {
@@ -502,6 +579,7 @@ export interface HonorRollEntry {
   latest_thumbnail: string;
   latest_title: string;
   categories: string[];
+  badge_stats?: StudentBadgeStats;
 }
 
 export interface StudentPortfolioResponse {
@@ -516,6 +594,7 @@ export interface StudentPortfolioResponse {
     total_views: number;
     total_likes: number;
     categories: string[];
+    badge_stats?: StudentBadgeStats;
   } | null;
   works?: WorkItem[];
 }

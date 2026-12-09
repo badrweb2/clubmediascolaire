@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, HeartHandshake, Lightbulb, MessageSquareHeart, Send, Sparkles } from 'lucide-react';
-import type { RadioRequestItem, RadioRequestsStyle } from '../types.ts';
+import type { RadioFontScale, RadioRequestItem, RadioRequestsStyle } from '../types.ts';
 import { isSettingEnabled } from '../lib/settingsDefaults.ts';
 import { useApp } from '../context/AppContext.tsx';
 
@@ -91,6 +91,36 @@ export function RadioRequestsWidget({
     }
   };
 
+  const requestsFontScale = (settings.radio_requests_font_scale as RadioFontScale | undefined) || 'normal';
+  const reqScale =
+    requestsFontScale === 'compact'
+      ? {
+          heading: compact ? 'text-xs' : 'text-sm sm:text-base',
+          sub: 'text-[11px]',
+          body: 'text-xs',
+          cardText: 'text-[11px]',
+        }
+      : requestsFontScale === 'large'
+        ? {
+            heading: compact ? 'text-base' : 'text-lg sm:text-xl',
+            sub: 'text-sm',
+            body: 'text-base',
+            cardText: 'text-sm',
+          }
+        : requestsFontScale === 'xlarge'
+          ? {
+              heading: compact ? 'text-lg' : 'text-xl sm:text-2xl',
+              sub: 'text-base',
+              body: 'text-lg',
+              cardText: 'text-base',
+            }
+          : {
+              heading: compact ? 'text-sm' : 'text-base sm:text-lg',
+              sub: 'text-xs',
+              body: 'text-sm',
+              cardText: 'text-xs',
+            };
+
   const isGlass = effectiveStyle === 'glass';
   const containerClass = isGlass
     ? 'rounded-3xl bg-white/10 backdrop-blur-md border border-white/20 text-white p-5 sm:p-6'
@@ -99,8 +129,8 @@ export function RadioRequestsWidget({
       : 'rounded-2xl bg-white border border-slate-200 text-slate-900 p-5 sm:p-6 shadow-xs';
 
   const inputClass = isGlass
-    ? 'w-full px-3.5 py-2 rounded-xl bg-white/15 border border-white/25 text-white placeholder:text-white/60 text-sm focus:outline-none focus:ring-2 focus:ring-white/40'
-    : 'w-full px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/25 focus:border-[#1E40AF]';
+    ? `w-full px-3.5 py-2.5 rounded-xl bg-white/15 border border-white/25 text-white placeholder:text-white/60 ${reqScale.body} focus:outline-none focus:ring-2 focus:ring-white/40`
+    : `w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-900 placeholder:text-slate-400 ${reqScale.body} focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/25 focus:border-[#1E40AF]`;
 
   return (
     <div className={containerClass}>
@@ -114,10 +144,10 @@ export function RadioRequestsWidget({
             <MessageSquareHeart className="w-4 h-4" />
           </div>
           <div>
-            <h3 className={`font-bold ${compact ? 'text-sm' : 'text-base sm:text-lg'}`}>
+            <h3 className={`font-bold ${reqScale.heading}`}>
               {settings.radio_requests_title || 'صندوق الإهداءات والاقتراحات الإذاعية'}
             </h3>
-            <p className={`text-xs mt-0.5 ${isGlass ? 'text-white/80' : 'text-slate-500'}`}>
+            <p className={`${reqScale.sub} mt-0.5 leading-relaxed ${isGlass ? 'text-white/80' : 'text-slate-500'}`}>
               شارك تحية لتلاميذك وزملائك أو اقترح فقرة جديدة لإذاعة براعم الجنوب (تُنشر بعد المراجعة)
             </p>
           </div>
@@ -130,7 +160,7 @@ export function RadioRequestsWidget({
             <button
               type="button"
               onClick={() => setRequestType('dedication')}
-              className={`px-3 py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5 transition-colors ${
+              className={`px-3 py-2.5 rounded-xl ${reqScale.sub} font-semibold border inline-flex items-center justify-center gap-1.5 transition-colors ${
                 requestType === 'dedication'
                   ? isGlass
                     ? 'bg-white text-slate-900 border-white'
@@ -146,7 +176,7 @@ export function RadioRequestsWidget({
             <button
               type="button"
               onClick={() => setRequestType('suggestion')}
-              className={`px-3 py-2 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5 transition-colors ${
+              className={`px-3 py-2.5 rounded-xl ${reqScale.sub} font-semibold border inline-flex items-center justify-center gap-1.5 transition-colors ${
                 requestType === 'suggestion'
                   ? isGlass
                     ? 'bg-white text-slate-900 border-white'
@@ -208,7 +238,7 @@ export function RadioRequestsWidget({
 
           {feedback && (
             <div
-              className={`rounded-xl px-3.5 py-2.5 text-xs font-medium flex items-center gap-2 ${
+              className={`rounded-xl px-3.5 py-2.5 ${reqScale.sub} font-medium flex items-center gap-2 ${
                 feedback.type === 'ok'
                   ? isGlass
                     ? 'bg-emerald-500/25 text-emerald-100 border border-emerald-300/30'
@@ -226,7 +256,7 @@ export function RadioRequestsWidget({
           <button
             type="submit"
             disabled={submitting}
-            className={`w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 ${
+            className={`w-full sm:w-auto px-5 py-2.5 rounded-xl ${reqScale.sub} font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 ${
               isGlass
                 ? 'bg-white text-slate-900 hover:bg-blue-50'
                 : 'bg-[#1E40AF] text-white hover:bg-[#1D4ED8]'
@@ -240,15 +270,15 @@ export function RadioRequestsWidget({
 
       {showApproved && approvedItems.length > 0 && (
         <div className={`${showApprovedOnly ? '' : 'mt-5 pt-4 border-t'} ${isGlass ? 'border-white/15' : 'border-slate-200/80'}`}>
-          <div className="flex items-center gap-1.5 text-xs font-bold mb-2.5">
+          <div className={`flex items-center gap-1.5 ${reqScale.sub} font-bold mb-2.5`}>
             <Sparkles className="w-3.5 h-3.5 text-amber-400" />
             <span>إهداءات واقتراحات معتمدة على الهواء</span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-60 overflow-y-auto pr-0.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-64 overflow-y-auto pr-0.5">
             {approvedItems.map((item) => (
               <div
                 key={item.id}
-                className={`rounded-xl p-3 text-xs border ${
+                className={`rounded-xl p-3 ${reqScale.cardText} border ${
                   isGlass ? 'bg-white/10 border-white/15 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
                 }`}
               >

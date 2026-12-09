@@ -1,6 +1,8 @@
 import React from 'react';
 import {
   ArrowLeft,
+  BookOpen,
+  Calendar,
   Cpu,
   Leaf,
   Mic,
@@ -11,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import { isSafeUrl, normalizeImageUrl } from '../lib/mediaUtils.ts';
+import { getClubMemberNames } from '../lib/settingsDefaults.ts';
 import { resolveBackgroundStyle, resolveCardRadiusClass } from '../lib/themePresets.ts';
 import type { ClubsStyle, SchoolClubItem, WorkItem } from '../types.ts';
 
@@ -28,6 +31,8 @@ function renderClubEmblem(emblem: string, className = 'w-5 h-5') {
       return <Leaf className={className} />;
     case 'palette':
       return <Palette className={className} />;
+    case 'book':
+      return <BookOpen className={className} />;
     default:
       return <Sparkles className={className} />;
   }
@@ -90,10 +95,12 @@ export function ClubsSection({
           {clubs.map((club) => {
             const cover = normalizeImageUrl(club.cover_url);
             const hasCover = Boolean(cover && isSafeUrl(cover));
+            const clubRoute = `/clubs/${encodeURIComponent(club.slug || club.id)}`;
+            const memberNames = getClubMemberNames(club);
             return (
               <article
                 key={club.id}
-                onClick={() => navigate(`/clubs?club=${encodeURIComponent(club.slug || club.id)}`)}
+                onClick={() => navigate(clubRoute)}
                 style={cardBgStyle}
                 className={`group bg-white border border-slate-200 ${radiusClass} overflow-hidden flex flex-col cursor-pointer transition-all duration-300 hover:-translate-y-1 hover:shadow-md hover:border-blue-300`}
               >
@@ -146,16 +153,24 @@ export function ClubsSection({
                         {club.goals}
                       </p>
                     )}
-                    {showSupervisor && club.supervisor && (
-                      <div className="flex items-center gap-1.5 text-xs text-slate-700 font-medium">
-                        <UserCheck className="w-3.5 h-3.5 text-[#1E40AF] shrink-0" />
-                        <span>الإشراف: {club.supervisor}</span>
-                      </div>
-                    )}
-                    {showMembers && showStudentName && club.members.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700">
+                      {showSupervisor && club.supervisor && (
+                        <div className="flex items-center gap-1.5 font-medium">
+                          <UserCheck className="w-3.5 h-3.5 text-[#1E40AF] shrink-0" />
+                          <span>الإشراف: {club.supervisor}</span>
+                        </div>
+                      )}
+                      {club.founded_at && (
+                        <div className="flex items-center gap-1 text-slate-500">
+                          <Calendar className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>تأسس: {club.founded_at}</span>
+                        </div>
+                      )}
+                    </div>
+                    {showMembers && showStudentName && memberNames.length > 0 && (
                       <div className="text-xs text-slate-500 line-clamp-1">
                         <span className="font-semibold text-slate-700">الأعضاء: </span>
-                        {club.members.join(' • ')}
+                        {memberNames.join(' • ')}
                       </div>
                     )}
                   </div>
@@ -176,7 +191,7 @@ export function ClubsSection({
           {clubs.map((club) => (
             <div
               key={club.id}
-              onClick={() => navigate(`/clubs?club=${encodeURIComponent(club.slug || club.id)}`)}
+              onClick={() => navigate(`/clubs/${encodeURIComponent(club.slug || club.id)}`)}
               style={cardBgStyle}
               className={`bg-white border border-slate-200 ${radiusClass} p-5 flex items-start gap-4 cursor-pointer hover:border-blue-300 hover:shadow-sm transition-all`}
             >
@@ -213,7 +228,7 @@ export function ClubsSection({
             <button
               key={club.id}
               type="button"
-              onClick={() => navigate(`/clubs?club=${encodeURIComponent(club.slug || club.id)}`)}
+              onClick={() => navigate(`/clubs/${encodeURIComponent(club.slug || club.id)}`)}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:border-[#1E40AF] text-sm font-semibold text-slate-800 shadow-xs transition-all cursor-pointer"
             >
               <span

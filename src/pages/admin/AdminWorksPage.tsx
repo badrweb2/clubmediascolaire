@@ -26,7 +26,7 @@ import { AdminLayout } from './AdminLayout.tsx';
 import { MediaPlayer } from '../../components/MediaPlayer.tsx';
 import { ConfirmDeleteDropdown } from '../../components/ConfirmDeleteDropdown.tsx';
 import { ConfirmActionDropdown } from '../../components/ConfirmActionDropdown.tsx';
-import { parseSeriesItemsJson } from '../../lib/settingsDefaults.ts';
+import { parseClubsListJson, parseSeriesItemsJson } from '../../lib/settingsDefaults.ts';
 import {
   downloadLiveWorksExcel,
   parseWorksSpreadsheetFile,
@@ -363,9 +363,11 @@ export function AdminWorksPage() {
         liveWorks = worksRes.items;
       }
 
+      const clubsList = parseClubsListJson(settings.clubs_list_json);
       await downloadLiveWorksExcel({
         categories: liveCats,
         works: liveWorks,
+        clubs: clubsList,
         includeExistingWorks,
       });
 
@@ -394,7 +396,8 @@ export function AdminWorksPage() {
     try {
       const catRes = await apiFetch<{ categories: Category[] }>('/api/admin/categories');
       setCategories(catRes.categories);
-      const result = await parseWorksSpreadsheetFile(file, catRes.categories);
+      const clubsList = parseClubsListJson(settings.clubs_list_json);
+      const result = await parseWorksSpreadsheetFile(file, catRes.categories, clubsList);
       setBulkRows(result.rows);
       setBulkErrors(result.errors);
     } catch (err) {
@@ -450,6 +453,7 @@ export function AdminWorksPage() {
         student_name: studentName,
         grade_level: gradeRaw,
         class_section: '',
+        club_id: '',
         content_type: quickContentType === 'project' ? 'project' : parsed.contentType,
         source_method: quickSourceMethod === 'project_bundle' ? 'project_bundle' : parsed.sourceMethod,
         original_url: rawUrl,

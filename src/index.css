@@ -202,8 +202,9 @@ html[data-custom-heading="1"] .font-display:not(.text-white):not([data-preserve-
   }
 }
 
-/* Print-ready Administrative Term Report (A4 Landscape, zero side clipping) */
-#term-report-print-root {
+/* Print-ready Administrative Term Report & Competition Prints (zero side clipping) */
+#term-report-print-root,
+#competition-print-root {
   display: none;
 }
 
@@ -211,6 +212,16 @@ html[data-custom-heading="1"] .font-display:not(.text-white):not([data-preserve-
   @page {
     size: A4 landscape;
     margin: 10mm;
+  }
+
+  @page minutesPortrait {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  @page certLandscape {
+    size: A4 landscape;
+    margin: 7mm;
   }
 
   html,
@@ -233,7 +244,8 @@ html[data-custom-heading="1"] .font-display:not(.text-white):not([data-preserve-
     display: none !important;
   }
 
-  #term-report-print-root {
+  #term-report-print-root,
+  #competition-print-root {
     display: block !important;
     width: 100% !important;
     max-width: 100% !important;
@@ -245,21 +257,39 @@ html[data-custom-heading="1"] .font-display:not(.text-white):not([data-preserve-
     line-height: 1.45 !important;
   }
 
-  #term-report-print-root * {
+  #term-report-print-root *,
+  #competition-print-root * {
     box-sizing: border-box !important;
   }
 
-  #term-report-print-root .print-section {
+  #competition-print-root .minutes-print-page {
+    page: minutesPortrait;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  #competition-print-root .cert-print-page {
+    page: certLandscape;
+    width: 100% !important;
+    max-width: 100% !important;
+    break-inside: avoid-page;
+    page-break-inside: avoid;
+  }
+
+  #term-report-print-root .print-section,
+  #competition-print-root .print-section {
     break-inside: avoid-page;
     page-break-inside: avoid;
     margin-bottom: 12px !important;
   }
 
-  #term-report-print-root .print-table-section {
+  #term-report-print-root .print-table-section,
+  #competition-print-root .print-table-section {
     margin-bottom: 14px !important;
   }
 
-  #term-report-print-root table {
+  #term-report-print-root table,
+  #competition-print-root table {
     width: 100% !important;
     max-width: 100% !important;
     table-layout: fixed !important;
@@ -267,17 +297,21 @@ html[data-custom-heading="1"] .font-display:not(.text-white):not([data-preserve-
     page-break-inside: auto !important;
   }
 
-  #term-report-print-root thead {
+  #term-report-print-root thead,
+  #competition-print-root thead {
     display: table-header-group !important;
   }
 
-  #term-report-print-root tr {
+  #term-report-print-root tr,
+  #competition-print-root tr {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
 
   #term-report-print-root th,
-  #term-report-print-root td {
+  #term-report-print-root td,
+  #competition-print-root th,
+  #competition-print-root td {
     padding: 5px 6px !important;
     font-size: 10px !important;
     line-height: 1.35 !important;
@@ -287,7 +321,8 @@ html[data-custom-heading="1"] .font-display:not(.text-white):not([data-preserve-
     border: 1px solid #cbd5e1 !important;
   }
 
-  #term-report-print-root th {
+  #term-report-print-root th,
+  #competition-print-root th {
     background-color: #eff6ff !important;
     color: #1e3a8a !important;
     font-weight: 700 !important;
